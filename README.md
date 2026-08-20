@@ -60,10 +60,17 @@ pnpm verify      # 离线冒烟测试（纯逻辑，无需 dsh 运行时）
 
 ## 安装到 profile 后重启
 
+`dsh plugin add` 底层用 pnpm 安装，因此可以直接从 **GitHub 仓库**安装：
+
 ```sh
-dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
+# 从 GitHub 仓库安装（pnpm 会解析 github: 说明符）
+dsh plugin --profile <name> add github:me9rez/dsh-workbuddy-experts
+
+# 或指定分支：github:me9rez/dsh-workbuddy-experts#master
 # 重启 dsh（web 或 headless）—— 新会话会显示专家选择器
 ```
+
+> 本地开发/离线场景也可用本地路径：`dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts`。
 
 ## 配置（cordis.patch.yml）
 
