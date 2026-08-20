@@ -1,0 +1,13 @@
+# dependencies
+node_modules/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+
+# runtime / local logs
+*.log
+npm-debug.log*
+
+# local scratch / scratch clones
+_*

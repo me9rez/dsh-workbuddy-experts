@@ -1,0 +1,24 @@
+# dsh-workbuddy-experts bundle patch: mounts the plugin into the host
+# composition of a dsh profile. The plugin
+#   - scans the WorkBuddy experts marketplace for `expertType === "agent"`
+#     expert packages (persona + skills),
+#   - serves the expert catalog / per-session selection over HTTP,
+#   - injects the chosen expert's persona into that session's system prompt
+#     (merge mode: `deployment:persona`, not complete, so dsh tooling stays),
+#   - persists the selection per session across refresh/restart.
+#
+# Install: `dsh plugin --profile <name> add <this package>` (npm or a local
+# path). `dsh plugin` pnpm-installs the package into the profile and reconciles
+# it into the profile's `dsh.profile.bundles` layer list, then restarts.
+- insert:
+    - id: workbuddy-experts
+      # Node-resolvable package name — must stay in sync with package.json
+      # `name`. Quoted because `@` is a reserved indicator in YAML.
+      name: '@me9rez/dsh-workbuddy-experts'
+      config:
+        # Where the WorkBuddy experts, teams and lineages marketplace lives.
+        root: '~/.workbuddy/plugins/marketplaces/experts/plugins'
+        # Absolute file for the per-session selection state (persists).
+        stateFile: '~/.dsh-workbuddy-experts.json'
+        # Reject a persona larger than this (characters) with a warning.
+        maxPersonaBytes: 65536
