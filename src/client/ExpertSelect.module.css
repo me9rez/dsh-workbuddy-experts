@@ -17,7 +17,7 @@
   border: none;
   border-radius: 24px;
   background: transparent;
-  color: var(--dsw-alias-label-secondary, #666);
+  color: var(--dsw-alias-label-secondary, #5c6370);
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
@@ -25,7 +25,7 @@
 }
 
 .trigger:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
+  background: var(--dsw-alias-interactive-bg-hover-solid, #f1f3f5);
 }
 
 .trigger:focus-visible {
@@ -41,7 +41,7 @@
 .chevron {
   flex: none;
   transition: transform 0.12s ease;
-  color: var(--dsw-alias-label-caption, #999);
+  color: var(--dsw-alias-label-caption, #8a8f98);
 }
 
 .chevronOpen {
@@ -49,36 +49,70 @@
 }
 
 /* Rendered in a portal at position:fixed (positioning is inline style on the
-   element); these are the panel styles only. */
+   element); these are the panel styles only. Every surface uses explicit
+   opaque solid colors (the host's --dsw-specific-menu token is translucent),
+   so page content can never show through the panel. */
 .menu {
+  --wbe-menu-bg: #ffffff;
+  --wbe-menu-border: #d9dee5;
+  --wbe-menu-divider: #e8ebef;
+  --wbe-menu-text: #1f1f1f;
+  --wbe-menu-text-secondary: #5c6370;
+  --wbe-menu-text-tertiary: #8a8f98;
+  --wbe-menu-hover-bg: #f1f3f5;
+  --wbe-menu-selected-bg: #e7f0ff;
+  --wbe-menu-selected-hover-bg: #dce8ff;
+  --wbe-menu-selected-text: #1466d6;
+  --wbe-menu-tag-bg: #eef1f5;
   width: max-content;
-  min-width: 280px;
+  min-width: 300px;
+  max-height: min(420px, calc(100vh - 16px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 4px;
-  border: 1px solid var(--dsw-alias-border-inverted, rgba(0, 0, 0, 0.12));
-  border-radius: 12px;
-  background: var(--dsw-specific-menu, #fff);
-  box-shadow: var(--dsw-shadow-lv3, 0 8px 28px rgba(0, 0, 0, 0.18));
-  color: var(--dsw-alias-label-primary, #1f1f1f);
+  padding: 6px;
+  border: 1px solid var(--wbe-menu-border);
+  border-radius: 14px;
+  background-color: var(--wbe-menu-bg);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22), 0 2px 8px rgba(15, 23, 42, 0.10);
+  color: var(--wbe-menu-text);
+  isolation: isolate;
+}
+
+:global(body[data-ds-dark-theme]) .menu {
+  --wbe-menu-bg: #2c2c2e;
+  --wbe-menu-border: #4a4b50;
+  --wbe-menu-divider: #3c3d41;
+  --wbe-menu-text: #f5f7fa;
+  --wbe-menu-text-secondary: #c9cdd4;
+  --wbe-menu-text-tertiary: #9aa0aa;
+  --wbe-menu-hover-bg: #353638;
+  --wbe-menu-selected-bg: #23395d;
+  --wbe-menu-selected-hover-bg: #2b456e;
+  --wbe-menu-selected-text: #8cc2ff;
+  --wbe-menu-tag-bg: #3a3b40;
 }
 
 .items {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2px;
 }
 
 .group + .group {
-  margin-top: 2px;
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--wbe-menu-divider);
 }
 
 .groupTitle {
-  padding: 6px 8px 2px;
+  padding: 6px 10px 4px;
   font-size: 12px;
   font-weight: 600;
   line-height: 16px;
-  color: var(--dsw-alias-label-tertiary, #999);
+  color: var(--wbe-menu-text-secondary);
 }
 
 .option {
@@ -86,28 +120,38 @@
   align-items: flex-start;
   gap: 8px;
   width: 100%;
-  padding: 7px 8px;
+  min-height: 32px;
+  padding: 8px 10px;
   border: none;
   border-radius: 8px;
-  background: transparent;
+  background-color: var(--wbe-menu-bg);
+  color: var(--wbe-menu-text);
   text-align: left;
   cursor: pointer;
 }
 
 .option:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
+  background-color: var(--wbe-menu-hover-bg);
+}
+
+.option.selected {
+  background-color: var(--wbe-menu-selected-bg);
+}
+
+.option.selected:hover {
+  background-color: var(--wbe-menu-selected-hover-bg);
 }
 
 .optionCopy {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
 
 .option.selected .optionTitle {
-  color: var(--dsw-alias-state-primary, #1677ff);
+  color: var(--wbe-menu-selected-text);
 }
 
 .optionTitle {
@@ -122,8 +166,8 @@
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 4px;
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
-  color: var(--dsw-alias-label-tertiary, #999);
+  background-color: var(--wbe-menu-tag-bg);
+  color: var(--wbe-menu-text-secondary);
   font-size: 11px;
   font-weight: 500;
   line-height: 16px;
@@ -133,7 +177,7 @@
 .optionDesc {
   font-size: 12px;
   line-height: 17px;
-  color: var(--dsw-alias-label-caption, #999);
+  color: var(--wbe-menu-text-secondary);
   /* Full multi-line display: long descriptions wrap instead of being clipped
      to a single ellipsized line. */
   white-space: normal;
@@ -149,12 +193,15 @@
   width: 16px;
   height: 16px;
   margin-top: 2px;
-  color: var(--dsw-alias-state-primary, #1677ff);
+  color: var(--wbe-menu-selected-text);
 }
 
 .empty, .status {
-  padding: 10px;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--dsw-alias-label-tertiary, #bbb);
+  flex: none;
+  padding: 12px 10px;
+  border-top: 1px solid var(--wbe-menu-divider);
+  background-color: var(--wbe-menu-bg);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--wbe-menu-text-secondary);
 }

@@ -146,6 +146,19 @@ export function ExpertSelect({ sessionId }: ExpertSelectProps) {
     }
   }, [open])
 
+  // Escape closes the menu and returns focus to the trigger.
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open])
+
   const choose = useCallback((selection: Selection | null) => {
     setOpen(false)
     selectSelection(sessionId, selection)
@@ -164,14 +177,16 @@ export function ExpertSelect({ sessionId }: ExpertSelectProps) {
   const chevronClass = css.chevron + (open ? ' ' + css.chevronOpen : '')
 
   // Menu's right edge aligns to the trigger's right edge; its bottom sits 8px
-  // above the trigger's top; clamped inside the viewport.
+  // above the trigger's top; clamped inside the viewport. The portal mounts on
+  // document.body; z-index stays above DSH menus/overlays (max 1101), and the
+  // fixed position cannot be clipped by the composer's overflow containers.
   const menuStyle: CSSProperties | undefined = anchor === null ? undefined : {
     position: 'fixed',
     right: Math.max(8, window.innerWidth - (anchor.left + anchor.width)),
     bottom: Math.max(8, window.innerHeight - anchor.top + 8),
-    zIndex: 40,
+    zIndex: 1200,
     maxHeight: 'min(420px, calc(100vh - 16px))',
-    maxWidth: 'min(400px, calc(100vw - 16px))',
+    maxWidth: 'min(420px, calc(100vw - 16px))',
   }
 
   return (
