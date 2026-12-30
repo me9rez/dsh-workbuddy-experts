@@ -11,6 +11,7 @@
 
 | 插件版本 | 适配的 dsh | 说明 |
 |---|---|---|
+| `0.3.2` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 增加 DSH 官方插件面板展示元数据：`locale/{zh,en}.json`（中文标题/简介/概述）、`icon.svg` 与 `docs/DETAIL*.md` |
 | `0.3.1` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 只从配置的 `root` 目录发现单专家与专家团（按 `expertType` 区分），彻底移除 `teamsRoot` 与 wb-market 缓存兜底 |
 | `0.3.0` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 支持独立专家 + **专家团（team）**：团队 catalog、主理人+桥接注入、团队技能并集、子代理 scope 映射、选择/持久化兼容 |
 | `0.2.0` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 适配 cordis 4.3、WebServer 路由、`agent/created` 事件负载、skill provider 契约与 0.4.1 客户端模块表（`client-runtime` 已移除） |
@@ -34,6 +35,7 @@
 
 ## 更多文档
 
+- [`docs/DETAIL.zh.md`](docs/DETAIL.zh.md) / [`docs/DETAIL.md`](docs/DETAIL.md) — 插件面板「概述」文档（中/英）
 - [`docs/architecture.md`](docs/architecture.md) — 最终架构
 - [`docs/layout-debug.md`](docs/layout-debug.md) — UI 布局/交互排查记录（下拉定位、input 槽位、portal 外点关闭）
 - [`docs/debug-persona-skills.md`](docs/debug-persona-skills.md) — 人设/技能"跟随切换"排障记录
@@ -51,6 +53,9 @@ src/
     ├── ExpertSelect.tsx
     ├── ExpertSelect.module.css
     └── service.ts      host HTTP 客户端
+locale/{en,zh}.json     DSH 插件面板元数据（title/description/detail）
+icon.svg                插件面板图标（package.json icon）
+docs/DETAIL*.md         「概述」长文档（中/英）
 cordis.patch.yml        将插件挂载进某个 profile 的 host 组合
 scripts/verify.mjs      纯逻辑的离线冒烟测试（catalog/团队/桥接/状态/子代理映射）
 ```

@@ -1,6 +1,6 @@
 {
   "name": "@me9rez/dsh-workbuddy-experts",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Reuse the WorkBuddy experts marketplace in DeepSeek Harness: each session picks an expert or team via an in-composer select; a single expert injects its persona, a team injects the lead persona plus a DSH subagent dispatch bridge, and bundled skills become available per session; selections persist across refresh/restart.",
   "type": "module",
   "main": "lib/index.js",
@@ -15,11 +15,14 @@
       "default": "./lib/client.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "lib",
     "docs",
+    "locale/*.json",
+    "icon.svg",
     "cordis.patch.yml",
     "README.md"
   ],
@@ -137,5 +140,6 @@
     "react-dom": "^19.2.8",
     "tsdown": "0.22.14",
     "typescript": "^7.0.2"
-  }
+  },
+  "icon": "./icon.svg"
 }

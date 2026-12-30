@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "WorkBuddy Experts",
+    "description": "Pick a WorkBuddy single expert or team beside the composer: single experts inject their persona, teams inject the lead persona plus a subagent dispatch bridge, with per-session skills and persisted selections across restarts.",
+    "detail": "docs/DETAIL.md"
+  }
+}
