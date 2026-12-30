@@ -11,11 +11,7 @@
  *   - `skills/*`                        (bundled skill roots)
  * Team packages may carry `teamInfo` (`leadAgent` / `memberAgents`) and a
  * `members` metadata array; persona files live in `agents/<id>.md`.
- *
- * Teams are also discovered from the dsh-side wb-market cache
- * (`<teamsRoot>/expert_center.json` + `<teamsRoot>/teams/<plugin>/*.md`), or
- * from bare `<teamsRoot>/teams/*` directories when the manifest is absent.
- * Unreadable sources are skipped and never affect single experts.
+ * Unreadable packages are skipped and never affect the rest.
  */
 export type CatalogKind = 'expert' | 'team';
 /** One discovered expert package. */
@@ -114,16 +110,6 @@ export declare const TEAM_BRIDGE_MARKER = "## DSH \u56E2\u961F\u534F\u4F5C\u6865
  * persona is not part of the table.
  */
 export declare function buildTeamBridge(members: readonly TeamMember[]): string;
-/**
- * Scan `<teamsRoot>` for team experts from the dsh-side wb-market cache.
- * Sources:
- *   1. `<teamsRoot>/expert_center.json` entries with `expertType === 'team'`
- *      whose local persona dir `<teamsRoot>/teams/<plugin>/` exists;
- *   2. any other `<teamsRoot>/teams/*` directory with `.md` persona files
- *      (used as a fallback when the manifest is missing/corrupt).
- * Unreadable sources are skipped; this never throws.
- */
-export declare function loadTeams(teamsRoot: string): Promise<TeamEntry[]>;
 /**
  * Resolve the injected persona text for a team: the (truncated) lead persona
  * followed by the dispatch bridge. `maxBytes` applies to the lead persona only;

@@ -21,7 +21,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-skill'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  loadCatalog, loadTeams, teamPersonaText,
+  loadCatalog, teamPersonaText,
   type ExpertEntry, type TeamEntry,
 } from './catalog.ts'
 import {
@@ -39,8 +39,6 @@ export const inject = ['agents', 'systemPrompt', 'skills'] as const
 export interface Config {
   /** Where the WorkBuddy experts marketplace lives (single experts and team packages; default `~/.workbuddy/plugins/marketplaces/experts/plugins`). */
   root?: string
-  /** Optional dsh-side wb-market cache for additional teams (`expert_center.json` + `teams/`; default `~/.dsh/wb-market/experts`). */
-  teamsRoot?: string
   /** Absolute/`~` file for the per-session selection state. */
   stateFile?: string
   /** Absolute/`~` file for this plugin's own diagnostic log (default `~/.dsh-workbuddy-experts.log`). */
@@ -53,7 +51,6 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   root: z.string().default('~/.workbuddy/plugins/marketplaces/experts/plugins'),
-  teamsRoot: z.string().default('~/.dsh/wb-market/experts'),
   stateFile: z.string().default('~/.dsh-workbuddy-experts.json'),
   logFile: z.string().default('~/.dsh-workbuddy-experts.log'),
   maxPersonaBytes: z.natural().default(65536),
@@ -151,7 +148,6 @@ function parseSelectBody(body: Record<string, unknown>): ParsedSelect {
 
 export function apply(ctx: Context, config: Config): void {
   const root = resolvePath(config.root, '~/.workbuddy/plugins/marketplaces/experts/plugins')
-  const teamsRoot = resolvePath(config.teamsRoot, '~/.dsh/wb-market/experts')
   const stateFile = resolvePath(config.stateFile, '~/.dsh-workbuddy-experts.json')
   const logFile = resolvePath(config.logFile, '~/.dsh-workbuddy-experts.log')
   const maxBytes = config.maxPersonaBytes ?? 65536
@@ -165,11 +161,10 @@ export function apply(ctx: Context, config: Config): void {
 
   interface LoadedCatalog { experts: ExpertEntry[]; teams: TeamEntry[] }
 
-  // Single experts and team packages come from `root`; the optional wb-market
-  // cache (`teamsRoot`) contributes cached teams (e.g. tax-compliance-team)
-  // when the same id is not already provided by a root package.
+  // Single experts and team packages both come from `root` only; a missing or
+  // empty root yields an empty catalog.
   const catalogPromise: Promise<LoadedCatalog> = (async (): Promise<LoadedCatalog> => {
-    const [entries, cachedTeams] = await Promise.all([loadCatalog(root), loadTeams(teamsRoot)])
+    const entries = await loadCatalog(root)
     const experts: ExpertEntry[] = []
     const teams: TeamEntry[] = []
     const teamIds = new Set<string>()
@@ -181,11 +176,6 @@ export function apply(ctx: Context, config: Config): void {
       } else {
         experts.push(entry)
       }
-    }
-    for (const team of cachedTeams) {
-      if (teamIds.has(team.id)) continue
-      teamIds.add(team.id)
-      teams.push(team)
     }
     return { experts, teams }
   })()

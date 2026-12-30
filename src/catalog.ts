@@ -11,11 +11,7 @@
  *   - `skills/*`                        (bundled skill roots)
  * Team packages may carry `teamInfo` (`leadAgent` / `memberAgents`) and a
  * `members` metadata array; persona files live in `agents/<id>.md`.
- *
- * Teams are also discovered from the dsh-side wb-market cache
- * (`<teamsRoot>/expert_center.json` + `<teamsRoot>/teams/<plugin>/*.md`), or
- * from bare `<teamsRoot>/teams/*` directories when the manifest is absent.
- * Unreadable sources are skipped and never affect single experts.
+ * Unreadable packages are skipped and never affect the rest.
  */
 
 import { readdir, readFile, stat } from 'node:fs/promises'
@@ -115,22 +111,7 @@ interface RawTeamMember {
   profession?: unknown
   duty?: unknown
   role?: unknown
-  promptFile?: unknown
   skills?: unknown
-}
-
-/** Loose view of one `expert_center.json` team entry. */
-interface RawTeamEntry {
-  id?: string
-  plugin?: string
-  expertType?: string
-  displayName?: unknown
-  profession?: unknown
-  description?: unknown
-  displayDescription?: unknown
-  avatar?: unknown
-  defaultInitPrompt?: unknown
-  members?: RawTeamMember[]
 }
 
 interface PersonaFrontmatter {
@@ -370,12 +351,6 @@ async function buildTeamFromPackage(pkgRoot: string, json: RawPluginJson): Promi
   }
 }
 
-/** Lower-case path segment safe against traversal (mirrors armory's safeSegment). */
-function safeSegment(value: string): string {
-  const safe = String(value).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64)
-  return safe || 'x'
-}
-
 /**
  * Parse the small subset of YAML frontmatter that persona files carry
  * (`name`, `role`, `displayName`, `profession`). Never throws.
@@ -420,41 +395,6 @@ export function parsePersonaFrontmatter(text: string): PersonaFrontmatter {
     if (result[key] === undefined && resolved !== undefined && resolved.length > 0) result[key] = resolved
   }
   return result
-}
-
-async function resolveTeamDir(teamsRoot: string, plugin: string): Promise<string> {
-  const exact = resolve(teamsRoot, 'teams', plugin)
-  if (await isDirectory(exact)) return exact
-  const safe = resolve(teamsRoot, 'teams', safeSegment(plugin))
-  if (await isDirectory(safe)) return safe
-  return exact
-}
-
-async function locatePersonaPath(
-  teamsRoot: string,
-  teamDir: string,
-  plugin: string,
-  memberId: string,
-  promptFile: string | undefined,
-): Promise<string | null> {
-  const names = [`${memberId}.md`, `${safeSegment(memberId)}.md`]
-  if (promptFile !== undefined && promptFile.trim().length > 0) {
-    const file = basename(promptFile.replace(/\\/g, '/'))
-    if (file.length > 0) names.push(file)
-  }
-  const dirs = [
-    teamDir,
-    join(teamDir, 'agents'),
-    join(teamsRoot, 'plugins', plugin, 'agents'),
-    join(teamsRoot, plugin, 'agents'),
-  ]
-  for (const dir of dirs) {
-    for (const name of names) {
-      const candidate = resolve(dir, name)
-      if (await fileExists(candidate)) return candidate
-    }
-  }
-  return null
 }
 
 async function collectTeamSkillDirs(candidates: readonly string[], members: readonly TeamMember[]): Promise<string[]> {
@@ -518,207 +458,6 @@ function fallbackLeadPersona(name: string, profession: string, description: stri
   if (description.length > 0) lines.push('', `团队定位：${description}`)
   lines.push('', '你的职责是理解用户目标、拆解任务、按顺序调度团队成员，并对最终交付负责。')
   return neutralizeTemplate(lines.join('\n'))
-}
-
-async function buildTeamFromDir(teamDir: string, repoDirName: string, teamsRoot: string): Promise<TeamEntry | null> {
-  const files = (await readdir(teamDir).catch(() => [] as string[]))
-    .filter((file) => !file.startsWith('.') && file.toLowerCase().endsWith('.md'))
-    .sort()
-  if (files.length === 0) return null
-
-  const members: TeamMember[] = []
-  for (const file of files) {
-    const id = file.slice(0, -3)
-    const personaPath = resolve(teamDir, file)
-    const rawText = await readText(personaPath)
-    const meta = rawText !== null ? parsePersonaFrontmatter(rawText) : {}
-    const role = meta.role ?? (id.toLowerCase().endsWith('-lead') ? 'lead' : 'member')
-    members.push({
-      id,
-      name: meta.displayName ?? meta.name ?? id,
-      role,
-      duty: meta.profession ?? '',
-      personaPath,
-      skillDirs: [],
-    })
-  }
-  const first = members[0]
-  if (first === undefined) return null
-  const lead = members.find((member) => member.role === 'lead') ?? first
-  lead.role = 'lead'
-
-  let leadPersonaText = ''
-  if (lead.personaPath !== null) {
-    const rawText = await readText(lead.personaPath)
-    if (rawText !== null && rawText.trim().length > 0) leadPersonaText = normalizePersona(rawText, teamDir)
-  }
-  const name = repoDirName
-  const profession = lead.duty
-  if (leadPersonaText.trim().length === 0) leadPersonaText = fallbackLeadPersona(name, profession, '')
-  return {
-    kind: 'team',
-    id: repoDirName,
-    plugin: repoDirName,
-    name,
-    profession,
-    description: '',
-    packageRoot: teamDir,
-    members,
-    leadPersonaPath: lead.personaPath,
-    leadPersonaText,
-    bridgeText: buildTeamBridge(members),
-    skillDirs: await collectTeamSkillDirs([join(teamDir, 'skills')], members),
-  }
-}
-
-async function buildTeamFromCacheEntry(raw: RawTeamEntry, teamsRoot: string): Promise<TeamEntry | null> {
-  const plugin = String(raw.plugin ?? raw.id ?? '').trim()
-  if (plugin.length === 0) return null
-  const teamDir = await resolveTeamDir(teamsRoot, plugin)
-  // Only cached teams with local member persona files are usable offline.
-  if (!(await isDirectory(teamDir))) return null
-
-  const members: TeamMember[] = []
-  const seen = new Set<string>()
-  const rawMembers = Array.isArray(raw.members) ? raw.members : []
-  for (const member of rawMembers) {
-    if (member === null || typeof member !== 'object') continue
-    const id = typeof member.id === 'string' ? member.id.trim() : ''
-    if (id.length === 0 || seen.has(id)) continue
-    seen.add(id)
-    const personaPath = await locatePersonaPath(
-      teamsRoot,
-      teamDir,
-      plugin,
-      id,
-      typeof member.promptFile === 'string' ? member.promptFile : undefined,
-    )
-    const rawText = personaPath !== null ? await readText(personaPath) : null
-    const meta = rawText !== null ? parsePersonaFrontmatter(rawText) : {}
-    const skillDirs = stringList(member.skills).map((value) => resolve(teamDir, value))
-    const role = typeof member.role === 'string' && member.role.length > 0
-      ? member.role
-      : meta.role ?? 'member'
-    members.push({
-      id,
-      name: pick(member.displayName) || pick(member.name) || meta.displayName || meta.name || id,
-      role,
-      duty: pick(member.profession) || pick(member.duty) || meta.profession || '',
-      personaPath,
-      skillDirs,
-    })
-  }
-
-  // Pick up any local persona files not listed in the manifest.
-  const localFiles = await readdir(teamDir).catch(() => [] as string[])
-  for (const file of localFiles.sort()) {
-    if (file.startsWith('.') || !file.toLowerCase().endsWith('.md')) continue
-    const id = file.slice(0, -3)
-    if (seen.has(id)) continue
-    const personaPath = resolve(teamDir, file)
-    const rawText = await readText(personaPath)
-    const meta = rawText !== null ? parsePersonaFrontmatter(rawText) : {}
-    seen.add(id)
-    members.push({
-      id,
-      name: meta.displayName ?? meta.name ?? id,
-      role: meta.role ?? (id.toLowerCase().endsWith('-lead') ? 'lead' : 'member'),
-      duty: meta.profession ?? '',
-      personaPath,
-      skillDirs: [],
-    })
-  }
-  if (members.length === 0) return null
-
-  const first = members[0]
-  if (first === undefined) return null
-  const lead = members.find((member) => member.role === 'lead') ?? first
-  lead.role = 'lead'
-
-  let leadPersonaText = ''
-  if (lead.personaPath !== null) {
-    const rawText = await readText(lead.personaPath)
-    if (rawText !== null && rawText.trim().length > 0) leadPersonaText = normalizePersona(rawText, teamDir)
-  }
-  const id = plugin
-  const name = pick(raw.displayName) || plugin
-  const profession = pick(raw.profession) || ''
-  const description = pick(raw.description) || pick(raw.displayDescription) || ''
-  if (leadPersonaText.trim().length === 0) leadPersonaText = fallbackLeadPersona(name, profession, description)
-
-  return {
-    kind: 'team',
-    id,
-    plugin,
-    name,
-    profession,
-    description,
-    avatar: typeof raw.avatar === 'string' && raw.avatar.length > 0 ? raw.avatar : undefined,
-    defaultInitPrompt: pick(raw.defaultInitPrompt) || undefined,
-    packageRoot: teamDir,
-    members,
-    leadPersonaPath: lead.personaPath,
-    leadPersonaText,
-    bridgeText: buildTeamBridge(members),
-    skillDirs: await collectTeamSkillDirs(
-      [join(teamDir, 'skills'), join(teamsRoot, 'plugins', plugin, 'skills'), join(teamsRoot, plugin, 'skills')],
-      members,
-    ),
-  }
-}
-
-/**
- * Scan `<teamsRoot>` for team experts from the dsh-side wb-market cache.
- * Sources:
- *   1. `<teamsRoot>/expert_center.json` entries with `expertType === 'team'`
- *      whose local persona dir `<teamsRoot>/teams/<plugin>/` exists;
- *   2. any other `<teamsRoot>/teams/*` directory with `.md` persona files
- *      (used as a fallback when the manifest is missing/corrupt).
- * Unreadable sources are skipped; this never throws.
- */
-export async function loadTeams(teamsRoot: string): Promise<TeamEntry[]> {
-  const teams: TeamEntry[] = []
-  const seenDirs = new Set<string>()
-  const manifestPath = join(teamsRoot, 'expert_center.json')
-  const manifestText = await readText(manifestPath)
-  if (manifestText !== null) {
-    try {
-      const manifest = JSON.parse(manifestText) as { experts?: unknown }
-      const experts = Array.isArray(manifest.experts) ? manifest.experts : []
-      for (const raw of experts) {
-        if (raw === null || typeof raw !== 'object') continue
-        const entry = raw as RawTeamEntry
-        if (entry.expertType !== 'team') continue
-        const team = await buildTeamFromCacheEntry(entry, teamsRoot)
-        if (team !== null) {
-          teams.push(team)
-          seenDirs.add(resolve(team.packageRoot))
-        }
-      }
-    } catch {
-      // Corrupt manifest: fall back to directory discovery below.
-    }
-  }
-
-  let dirNames: string[] = []
-  try {
-    dirNames = await readdir(join(teamsRoot, 'teams'))
-  } catch {
-    dirNames = []
-  }
-  for (const dirName of dirNames) {
-    if (dirName.startsWith('.')) continue
-    const dir = resolve(teamsRoot, 'teams', dirName)
-    if (seenDirs.has(dir)) continue
-    if (!(await isDirectory(dir))) continue
-    const team = await buildTeamFromDir(dir, dirName, teamsRoot)
-    if (team !== null) {
-      teams.push(team)
-      seenDirs.add(dir)
-    }
-  }
-  teams.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  return teams
 }
 
 /**

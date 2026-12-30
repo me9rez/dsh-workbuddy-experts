@@ -20,8 +20,6 @@ export declare const inject: readonly ['agents', 'systemPrompt', 'skills'];
 export interface Config {
     /** Where the WorkBuddy experts marketplace lives (single experts and team packages; default `~/.workbuddy/plugins/marketplaces/experts/plugins`). */
     root?: string;
-    /** Optional dsh-side wb-market cache for additional teams (`expert_center.json` + `teams/`; default `~/.dsh/wb-market/experts`). */
-    teamsRoot?: string;
     /** Absolute/`~` file for the per-session selection state. */
     stateFile?: string;
     /** Absolute/`~` file for this plugin's own diagnostic log (default `~/.dsh-workbuddy-experts.log`). */

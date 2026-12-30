@@ -11,6 +11,7 @@
 
 | 插件版本 | 适配的 dsh | 说明 |
 |---|---|---|
+| `0.3.1` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 只从配置的 `root` 目录发现单专家与专家团（按 `expertType` 区分），彻底移除 `teamsRoot` 与 wb-market 缓存兜底 |
 | `0.3.0` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 支持独立专家 + **专家团（team）**：团队 catalog、主理人+桥接注入、团队技能并集、子代理 scope 映射、选择/持久化兼容 |
 | `0.2.0` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 适配 cordis 4.3、WebServer 路由、`agent/created` 事件负载、skill provider 契约与 0.4.1 客户端模块表（`client-runtime` 已移除） |
 | `0.1.0` | `0.1.0-rc.8` | 旧版，不再兼容 |
@@ -42,7 +43,7 @@
 ```
 src/
 ├── index.ts            host 入口：配置/注入/应用 + 接线（专家/团队统一选择与恢复）
-├── catalog.ts          纯逻辑：扫描专家/团队包与 wb-market 团队缓存、规范化人设、生成团队桥接段
+├── catalog.ts          纯逻辑：扫描 root 下的专家/团队包、规范化人设、生成团队桥接段
 ├── persona.ts          按 agent 的 systemPrompt.section 注入
 ├── state.ts            纯逻辑：按会话的选择持久化（`team:<id>` 编码，兼容旧专家 id）
 └── client/
@@ -106,15 +107,13 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
 - id: workbuddy-experts
   config:
     root: 'C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins'
-    teamsRoot: 'C:/Users/<user>/.dsh/wb-market/experts'
     stateFile: 'C:/path/to/state.json'
     logFile: 'C:/path/to/plugin.log'
 ```
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
-| `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | **直接包含各专家/团队包目录**的路径（每个子目录带 `.codebuddy-plugin/plugin.json`）；不是市场父目录。按 `expertType` 区分：`agent` → 独立专家；`team` → 专家团（优先来源） |
-| `teamsRoot` | `~/.dsh/wb-market/experts` | 可选的 dsh 侧 wb-market 团队缓存，用于补充 `root` 中没有的团队：读取 `expert_center.json` 中 `expertType === "team"` 的元数据 + `teams/<plugin>/<memberId>.md` 成员人设；`root` 已发现的同 id 团队优先。目录不存在/清单损坏会被忽略 |
+| `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | **唯一**的目录来源：直接包含各专家/团队包目录（每个子目录带 `.codebuddy-plugin/plugin.json`）；不是市场父目录。按 `expertType` 区分：`agent` → 独立专家；`team` → 专家团。目录不存在或为空时 catalog 为空 |
 | `stateFile` | `~/.dsh-workbuddy-experts.json` | 用于按会话保存选择状态的绝对/`~` 文件（跨重启持久化）；团队存为 `team:<id>`，独立专家存裸 id |
 | `logFile` | `~/.dsh-workbuddy-experts.log` | 插件自身诊断日志文件（追加写，含 catalog 数量、选择/人设 staging、技能挂载、`agent/created` 重放等 `[workbuddy-experts]` 记录） |
 | `maxPersonaBytes` | `65536` | 人设超过该大小会被带标记地截断；**团队只截主理人人设**，桥接段始终完整追加 |
@@ -122,25 +121,21 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
 
 ### 团队数据来源与路径说明
 
-1. **`root` 下的团队包（推荐，本机默认路径已含 `chatlaw-team`）**：
+1. **只扫描 `root` 下的团队包**：
    `~/.workbuddy/plugins/marketplaces/experts/plugins/<plugin>/.codebuddy-plugin/plugin.json`
    中 `expertType: "team"`；成员来自 `members[]`（`{id, name, profession, role}`）、
    `teamInfo`（`leadAgent` / `memberAgents`）与 `agents[]`（`./agents/<id>.md`，首个/标记为
    lead 的是主理人）。成员人设直接读包内 `agents/<id>.md`，头像读 `avatar` 相对路径。
-2. **`teamsRoot` 的 wb-market 缓存（兼容旧缓存，本机含 `tax-compliance-team`）**：
-   `<teamsRoot>/expert_center.json` 的 team 条目提供元数据；成员人设读取
-   `<teamsRoot>/teams/<plugin>/<memberId>.md`。缓存里没有主理人人设文件时
-   （如本机 `tax-compliance-team` 只有 5 个成员 md），主理人使用基于团队名/职责/描述的
-   兜底文本，成员表仍列出 5 个成员的绝对路径。若清单缺失/损坏，则扫描
-   `<teamsRoot>/teams/*/` 目录（`*.md` 的 frontmatter 解析名字/职责）作为兜底。
-3. 本机验证时无需修改用户目录：把 `stateFile`/`logFile` 指到临时目录，`root` 指到
-   `C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins`、`teamsRoot` 指到
-   `C:/Users/<user>/.dsh/wb-market/experts` 即可（只读）。
+   不再读取 `~/.dsh/wb-market/experts`（`expert_center.json`/`teams/`）或任何其它外部缓存，
+   因此本机默认 `root` 下只会出现 `product-pm-expert`（单专家）与 `chatlaw-team`（团队）。
+2. 若团队包的成员人设文件缺失（例如 `agents/` 中缺少主理人或某成员 md），主理人使用
+   基于团队名/职责/描述的兜底文本，桥接段中对缺失成员标注「人设文件缺失，按职责执行」。
+3. 本机验证时无需修改用户目录：把 `stateFile`/`logFile` 指到临时目录、`root` 指到
+   `C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins` 即可（只读）。
 4. `root` 只扫描**下一层子目录**，不会递归找 `plugins/`。如果指向了市场父目录
    （其子目录是 `plugins/`、`teams/` 等容器），将找不到任何专家/团队。
-   `~/.dsh/wb-market/experts` 是团队缓存，不是 `root`，应配置在 `teamsRoot`。
-5. 找不到/读不了的包、缺失的团队目录都会被跳过，不会影响独立专家或被其他团队影响；
-   目录不存在时插件仍正常加载（日志会记录 catalog 数量与恢复结果）。
+5. 找不到/读不了的包会被跳过，不会影响其他专家/团队；`root` 不存在或为空时 catalog 为空，
+   插件仍正常加载（日志会记录 catalog 数量与恢复结果）。
 
 ## 已验证内容
 
@@ -148,25 +143,23 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
   client bundle）；`lib/client.js` 为正确的 `window.__ModuleLoader__.load(...)` 形态，
   仅外部依赖 `react` / `react-dom` / `react/jsx-runtime`（由 0.4.1 的
   `@deepseek-ai/dsh-client-ui-react` 模块表行提供）。
-- ✅ 离线冒烟测试（`scripts/verify.mjs`，10 项）：独立专家与团队包扫描（`teamInfo`/`members`/
-  `agents`）、wb-market 缓存团队与目录兜底、损坏清单/不存在目录容错、桥接文本（成员表 +
-  `subagent`/`read`/`run_in_background: false`/`send_message` + `{{ }}` 中和）、
-  `maxPersonaBytes` 仅截主理人、选择编码 `team:<id>` 与旧状态文件向后兼容、
-  子代理 scope 经 `parentSession` 映射到父会话。
+- ✅ 离线冒烟测试（`scripts/verify.mjs`，10 项）：`root` 下独立专家与团队包扫描
+  （`teamInfo`/`members`/`agents`）、团队包缺失主理人 md 的兜底文本与技能目录去重、
+  `root` 不存在/为空返回空 catalog、损坏包跳过、桥接文本（成员表 + `subagent`/`read`/
+  `run_in_background: false`/`send_message` + `{{ }}` 中和）、`maxPersonaBytes` 仅截主理人、
+  选择编码 `team:<id>` 与旧状态文件向后兼容、子代理 scope 经 `parentSession` 映射到父会话。
 - ✅ 面向真实本机数据（只读）：`root` 扫描到 `product-pm-expert`（单专家）与
-  `chatlaw-team`（团队，6 成员含主理人，人设路径真实存在，主理人人设 7.2KB）；
-  `teamsRoot` 扫描到 `tax-compliance-team`（财税合规专家团，6 成员元数据中的 5 个成员
-  人设 md 可读，主理人多用兜底文本）。两者桥接段均包含 5 个成员的绝对人设路径与调度规则。
-- ✅ **已在 dsh 0.4.1-alpha.1 web 实跑验证**（独立 `DSH_HOME=C:\temp\dsh-wbe-test-home`、
-  临时端口 3181，测后清理）：`dsh plugin --profile web add <本地仓库>` 安装成功；启动无报错，
-  日志出现 `catalog: 1 expert(s), 2 team(s)`；`/catalog` 返回 expert + 2 个团队（含
-  `leadName`/`memberCount`）；用 `{kind:'team', id}` 选择 `chatlaw-team`/`tax-compliance-team`
-  及用旧 `{expertId}` 选择 `product-pm-expert` 均成功，`stateFile` 写入
-  `team:chatlaw-team`、`team:tax-compliance-team` 与裸 `product-pm-expert`；重启后 `current`
-  仍返回对应 kind/id，日志显示 `startup restore: 3 session(s) restored`；旧式
-  `{expertId: null}` 清空生效；未知团队返回 `unknown team` 错误；日志 staging 文本长度与
-  `teamPersonaText` 结果一致（7284 / 1401 字符）；客户端 bundle 在 `__DSH_BOOT__` 中且经
-  `/plugins/??.../client.js` 200 返回（含「专家团」/`conversation.input.right`/`kindTag`）。
+  `chatlaw-team`（团队，6 成员含主理人，人设路径真实存在，主理人人设 7.2KB，桥接段包含
+  5 个成员绝对人设路径与调度规则）；不再包含 wb-market 缓存中的团队。
+- ✅ **已在 dsh 0.4.1-alpha.1 web 实跑验证**（独立 `DSH_HOME`、临时端口 3182，测后清理）：
+  `dsh plugin --profile web add <本地仓库>` 安装成功；启动无报错，日志出现
+  `catalog: 1 expert(s), 1 team(s)`；`/catalog` 只返回 `product-pm-expert` 与
+  `chatlaw-team`（含 `leadName`/`memberCount`）；用 `{kind:'team', id:'chatlaw-team'}` 与旧
+  `{expertId:'product-pm-expert'}` 选择成功，`stateFile` 写入 `team:chatlaw-team` 与裸
+  `product-pm-expert`；重启后 `current` 仍返回对应 kind/id，日志显示
+  `startup restore: 2 session(s) restored`；`{expertId: null}` 清空生效；未知团队返回
+  `unknown team` 错误；客户端 bundle 在 `__DSH_BOOT__` 中且经 `/plugins/??.../client.js`
+  200 返回（含「专家团」/`conversation.input.right`/`kindTag`）。
 - ✅ 团队技能并集 + 子代理映射探针（fixture 团队包 + 构建产物 `lib/expert-provider.js`）：
   父会话看到主理人/成员/团队技能并集去重后的 `member-skill`/`root-skill`，子代理
   (`origin: subagent`) 通过 `parentSession` 得到同样技能，其他会话为空，`get` 可读取技能正文。
@@ -174,17 +167,16 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
 ## 已知边界（v1）
 
 - **连接器不处理**：`expertType` 为 `agent` 与 `team` 以外的包（如连接器）跳过。
+- **仅 `root` 一个数据来源**：不从 `~/.dsh/wb-market` 或其它外部缓存读取团队；没有 `teamsRoot` 配置。
 - **人设合并注入，不 `complete` 接管**：用一个全局段 `expert:persona`（order 0，
   `text` 为函数、每步按会话读内存表返回），非完整覆盖 → 保留 harness 身份与全部
   dsh 工具；切换专家/团队下一步即生效。
-- **团队主理人人设兜底**：本机 `tax-compliance-team` 的 wb-market 缓存缺少主理人 md，
-  此时主理人人设是基于团队名/职责/描述的通用兜底文本（桥接段仍完整）；若团队包内
-  提供 `agents/<lead>.md`（如 `chatlaw-team`）则使用原文。
-- **成员人设不复制**：桥接段引用成员人设文件的绝对路径（包内 `agents/<id>.md` 或
-  `teamsRoot/teams/<plugin>/<id>.md`），不复制到插件自己的目录；若外部缓存被清理，
-  对应路径会失效，提示「人设文件缺失，按职责执行」需重新安装/下载团队包。
+- **团队主理人人设兜底**：团队包缺少主理人人设 md 时，主理人人设是基于团队名/职责/描述的
+  通用兜底文本（桥接段仍完整）；包内提供 `agents/<lead>.md`（如 `chatlaw-team`）时使用原文。
+- **成员人设不复制**：桥接段引用成员人设文件的绝对路径（包内 `agents/<id>.md`），不复制到
+  插件自己的目录；若团队包被移动/删除，对应路径会失效，提示「人设文件缺失，按职责执行」。
 - **团队技能发现**：合并团队包 `skills/` 目录、manifest `skills` 字段及成员 `skills`
-  字段指定的目录（去重）；wb-market 缓存团队额外检查其缓存目录下的 `skills/`。
+  字段指定的目录（去重）。
 - **子代理 scope 映射**：0.4.1 子代理通过 `session.header.parentSession`（仅
   `origin === 'subagent'`）映射到直接父会话的选择；更深层嵌套或 side/rewind 会话不向上回溯。
 - **技能按会话隔离**：全局 scope 门控 provider，`list(options.scope)` → 会话 → 所选专家/团队

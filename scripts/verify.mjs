@@ -15,7 +15,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 
 import {
-  loadCatalog, loadTeams, buildTeamBridge, teamPersonaText,
+  loadCatalog, buildTeamBridge, teamPersonaText,
   normalizePersona, stripFrontmatter, neutralizeTemplate, TEAM_BRIDGE_MARKER,
 } from '../src/catalog.ts'
 import { SelectionStore, encodeSelection, decodeSelection } from '../src/state.ts'
@@ -131,45 +131,50 @@ await check('catalog: parses team packages from root (teamInfo/members/agents) a
   assert.ok(team.bridgeText.includes(TEAM_BRIDGE_MARKER))
 })
 
-await check('teams: wb-market cache discovery, fallback lead, bridge neutralization and truncation', async () => {
-  const market = join(root, 'market')
-  const teamDir = join(market, 'teams', 'cache-team')
+await check('teams: root package fallback lead, skill dirs, bridge neutralization and truncation', async () => {
+  const pkgRoot = join(root, 'team-fallback')
+  const teamDir = join(pkgRoot, 'partial-team')
+  await mkdir(join(teamDir, '.codebuddy-plugin'), { recursive: true })
+  await mkdir(join(teamDir, 'agents'), { recursive: true })
   await mkdir(join(teamDir, 'skills', 'team-skill'), { recursive: true })
+  await mkdir(join(teamDir, 'member-skills', 'member-skill'), { recursive: true })
   await Promise.all([
-    writeFile(join(market, 'expert_center.json'), JSON.stringify({
-      experts: [
-        {
-          id: 'CacheTeam', plugin: 'cache-team', expertType: 'team',
-          displayName: { zh: '缓存团' }, profession: { zh: '缓存职责' }, description: { zh: '缓存描述' },
-          members: [
-            { id: 'cache-lead', role: 'lead', displayName: { zh: '组长' }, profession: { zh: '主理人' } },
-            { id: 'cache-worker', role: 'member', displayName: { zh: '{{组员}}' }, profession: { zh: '执行' } },
-          ],
-        },
-        {
-          id: 'missing-team', plugin: 'missing-team', expertType: 'team',
-          displayName: { zh: '缺目录' }, members: [{ id: 'x', role: 'lead' }],
-        },
+    writeFile(join(teamDir, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'partial-team',
+      expertType: 'team',
+      displayName: { zh: '兜底团' },
+      profession: { zh: '兜底职责' },
+      displayDescription: { zh: '兜底描述' },
+      agents: ['./agents/partial-lead.md', './agents/partial-worker.md'],
+      teamInfo: { leadAgent: 'partial-lead', memberAgents: ['partial-worker'] },
+      members: [
+        { id: 'partial-lead', role: 'lead', name: { zh: '组长' }, profession: { zh: '主理人' } },
+        { id: 'partial-worker', role: 'member', name: { zh: '{{组员}}' }, profession: { zh: '执行' }, skills: ['./member-skills', './member-skills'] },
       ],
     })),
-    writeFile(join(teamDir, 'cache-worker.md'), '---\nname: cache-worker\n---\n你是组员\n'),
+    // Lead md is intentionally missing to exercise the fallback lead persona.
+    writeFile(join(teamDir, 'agents', 'partial-worker.md'), '---\nname: partial-worker\n---\n你是组员\n'),
     writeFile(join(teamDir, 'skills', 'team-skill', 'SKILL.md'), '---\nname: team-skill\ndescription: demo\n---\nbody\n'),
+    writeFile(join(teamDir, 'member-skills', 'member-skill', 'SKILL.md'), '---\nname: member-skill\ndescription: demo\n---\nbody\n'),
   ])
 
-  const teams = await loadTeams(market)
-  assert.equal(teams.length, 1, 'team without local persona dir is skipped')
-  const [team] = teams
-  assert.equal(team.id, 'cache-team')
-  assert.equal(team.name, '缓存团')
+  const entries = await loadCatalog(pkgRoot)
+  assert.equal(entries.length, 1)
+  const [team] = entries
+  assert.equal(team.kind, 'team')
+  assert.equal(team.id, 'partial-team')
+  assert.equal(team.name, '兜底团')
   assert.equal(team.members.length, 2)
   assert.equal(team.leadPersonaPath, null)
-  assert.ok(team.leadPersonaText.includes('缓存团'), 'lead fallback mentions team name')
-  const worker = team.members.find((member) => member.id === 'cache-worker')
+  assert.ok(team.leadPersonaText.includes('兜底团'), 'lead fallback mentions team name')
+  const worker = team.members.find((member) => member.id === 'partial-worker')
   assert.ok(worker !== undefined && worker.personaPath !== null)
   assert.ok(!team.bridgeText.includes('{{'), 'bridge neutralizes double braces')
   assert.ok(team.bridgeText.includes('[literal:组员]'))
   assert.ok(team.bridgeText.includes(worker.personaPath))
   assert.ok(team.skillDirs.includes(resolve(teamDir, 'skills')))
+  assert.ok(team.skillDirs.includes(resolve(teamDir, 'member-skills')))
+  assert.equal(team.skillDirs.length, 2, 'skill dirs deduped')
 
   const composed = teamPersonaText(team, 5)
   assert.ok(composed.startsWith(team.leadPersonaText.slice(0, 5)))
@@ -177,18 +182,11 @@ await check('teams: wb-market cache discovery, fallback lead, bridge neutralizat
   assert.ok(composed.includes(worker.personaPath), 'bridge appended in full')
   assert.ok(composed.includes(TEAM_BRIDGE_MARKER))
 
-  // Missing teamsRoot and corrupt manifest must not throw.
-  assert.deepEqual(await loadTeams(join(root, 'no-such-market')), [])
-  const corrupt = join(root, 'corrupt-market')
-  await mkdir(join(corrupt, 'teams', 'orphan-team'), { recursive: true })
-  await writeFile(join(corrupt, 'expert_center.json'), '{ not json')
-  await writeFile(join(corrupt, 'teams', 'orphan-team', 'orphan-worker.md'), '---\nname: orphan-worker\n---\n执行者\n')
-  const orphan = await loadTeams(corrupt)
-  assert.equal(orphan.length, 1)
-  assert.equal(orphan[0].id, 'orphan-team')
-  assert.equal(orphan[0].members[0].id, 'orphan-worker')
-  assert.equal(orphan[0].members[0].role, 'lead')
-  assert.ok(orphan[0].leadPersonaText.includes('执行者'))
+  // Missing or empty root returns an empty catalog.
+  assert.deepEqual(await loadCatalog(join(root, 'no-such-root')), [])
+  const emptyDir = join(root, 'empty-root')
+  await mkdir(emptyDir, { recursive: true })
+  assert.deepEqual(await loadCatalog(emptyDir), [])
 })
 
 await check('teams: buildTeamBridge neutralizes member text and handles missing persona', () => {

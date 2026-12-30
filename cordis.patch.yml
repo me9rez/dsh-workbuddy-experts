@@ -2,8 +2,7 @@
 # composition of a dsh profile. The plugin
 #   - scans the WorkBuddy experts marketplace under `root` for packages of
 #     `expertType: "agent"` (single expert) and `expertType: "team"` (team:
-#     lead + members, personas in agents/<id>.md) and optionally adds cached
-#     teams from `teamsRoot` (`expert_center.json` + `teams/<plugin>/*.md`),
+#     lead + members, personas in agents/<id>.md, metadata in teamInfo/members),
 #   - serves the expert + team catalog / per-session selection over HTTP,
 #   - injects the selected expert's persona (merge mode: `expert:persona`, not
 #     complete, so dsh tooling stays) or, for a team, the lead persona plus a
@@ -24,12 +23,8 @@
         # WorkBuddy experts marketplace: immediate subdirectories are expert
         # packages (expertType agent = single expert, team = expert team).
         # Default: ~/.workbuddy/plugins/marketplaces/experts/plugins
+        # A missing or empty directory yields an empty catalog.
         root: '~/.workbuddy/plugins/marketplaces/experts/plugins'
-        # Optional dsh-side wb-market cache used only for additional teams:
-        # reads `expert_center.json` (expertType team) + `teams/<plugin>/*.md`.
-        # Default: ~/.dsh/wb-market/experts ; teams already found under `root`
-        # win when ids collide. A missing/corrupt directory is ignored.
-        teamsRoot: '~/.dsh/wb-market/experts'
         # Absolute file for the per-session selection state (persists).
         stateFile: '~/.dsh-workbuddy-experts.json'
         # Reject a persona larger than this (characters) with a warning; for
