@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { fetchCatalog, fetchCurrent, selectExpert, type ExpertSummary } from './service.ts'
+import {
+  fetchCatalog, fetchCurrent, selectSelection,
+  type ExpertSummary, type Selection, type TeamSummary,
+} from './service.ts'
 import css from './ExpertSelect.module.css'
 
 /** Props injected by the slot for a specific session. */
@@ -15,17 +18,50 @@ interface Anchor {
   width: number
 }
 
+/** One selectable catalog row (single expert or team). */
+interface CatalogChoice {
+  kind: 'expert' | 'team'
+  id: string
+  displayName: string
+  profession: string
+  description: string
+  memberCount?: number
+  leadName?: string | null
+}
+
+function expertChoice(expert: ExpertSummary): CatalogChoice {
+  return {
+    kind: 'expert',
+    id: expert.id,
+    displayName: expert.displayName,
+    profession: expert.profession,
+    description: expert.description,
+  }
+}
+
+function teamChoice(team: TeamSummary): CatalogChoice {
+  return {
+    kind: 'team',
+    id: team.id,
+    displayName: team.displayName,
+    profession: team.profession,
+    description: team.description,
+    memberCount: team.memberCount,
+    leadName: team.leadName ?? null,
+  }
+}
+
 /**
- * The composer-adjacent expert picker for one session. The dropdown is rendered
- * through a portal to `document.body` at `position: fixed`, anchored to the
- * trigger's own bounding rect. The panel follows the model-picker (ModelSelect)
- * presentation: the list groups experts by profession and each option shows a
- * bold name plus a fully-wrapping description (no single-line ellipsis), so
- * long descriptions are displayed in full.
+ * The composer-adjacent expert/team picker for one session. The dropdown is
+ * rendered through a portal to `document.body` at `position: fixed`, anchored
+ * to the trigger's own bounding rect. Experts are grouped by profession; teams
+ * appear first in their own group with a "团队" badge. Each option shows a bold
+ * name plus a fully-wrapping description (no single-line ellipsis).
  */
 export function ExpertSelect({ sessionId }: ExpertSelectProps) {
   const [experts, setExperts] = useState<ExpertSummary[]>([])
-  const [current, setCurrent] = useState<string | null>(null)
+  const [teams, setTeams] = useState<TeamSummary[]>([])
+  const [current, setCurrent] = useState<Selection | null>(null)
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState<string | null>(null)
@@ -38,8 +74,15 @@ export function ExpertSelect({ sessionId }: ExpertSelectProps) {
     Promise.all([fetchCatalog(), fetchCurrent(sessionId)])
       .then(([catalog, currentResult]) => {
         if (cancelled) return
-        setExperts(catalog.experts)
-        setCurrent(currentResult.expertId)
+        setExperts(catalog.experts ?? [])
+        setTeams(catalog.teams ?? [])
+        if (currentResult.kind === 'team' && typeof currentResult.teamId === 'string') {
+          setCurrent({ kind: 'team', id: currentResult.teamId })
+        } else if (currentResult.expertId !== null) {
+          setCurrent({ kind: 'expert', id: currentResult.expertId })
+        } else {
+          setCurrent(null)
+        }
         setStatus('ready')
       })
       .catch((cause: unknown) => {
@@ -50,17 +93,21 @@ export function ExpertSelect({ sessionId }: ExpertSelectProps) {
     return () => { cancelled = true }
   }, [sessionId])
 
-  // Group experts by profession, mirroring the model picker's provider groups.
+  // Teams first in their own group, then experts grouped by profession.
   const groups = useMemo(() => {
-    const byProf = new Map<string, ExpertSummary[]>()
-    for (const expert of experts) {
-      const key = expert.profession || '专家'
+    const result: Array<{ title: string; items: CatalogChoice[] }> = []
+    const teamItems = teams.map(teamChoice)
+    if (teamItems.length > 0) result.push({ title: '专家团', items: teamItems })
+    const byProf = new Map<string, CatalogChoice[]>()
+    for (const item of experts.map(expertChoice)) {
+      const key = item.profession || '专家'
       const list = byProf.get(key)
-      if (list !== undefined) list.push(expert)
-      else byProf.set(key, [expert])
+      if (list !== undefined) list.push(item)
+      else byProf.set(key, [item])
     }
-    return [...byProf.entries()].map(([title, list]) => ({ title, list }))
-  }, [experts])
+    for (const [title, items] of byProf.entries()) result.push({ title, items })
+    return result
+  }, [experts, teams])
 
   // Close when clicking/tapping outside the trigger AND outside the open menu.
   // The menu is portaled to document.body, so it is NOT a child of the trigger
@@ -99,17 +146,21 @@ export function ExpertSelect({ sessionId }: ExpertSelectProps) {
     }
   }, [open])
 
-  const choose = useCallback((expertId: string | null) => {
+  const choose = useCallback((selection: Selection | null) => {
     setOpen(false)
-    selectExpert(sessionId, expertId)
+    selectSelection(sessionId, selection)
       .then((result) => {
-        if (result.ok) { setCurrent(expertId); setError(null) }
+        if (result.ok) { setCurrent(selection); setError(null) }
         else setError(result.error ?? '选择失败')
       })
       .catch((cause) => { setError(cause instanceof Error ? cause.message : String(cause)) })
   }, [sessionId])
 
-  const currentLabel = experts.find((e) => e.id === current)?.displayName ?? current ?? null
+  const currentLabel = current === null
+    ? null
+    : current.kind === 'team'
+      ? (teams.find((team) => team.id === current.id)?.displayName ?? current.id)
+      : (experts.find((expert) => expert.id === current.id)?.displayName ?? current.id)
   const chevronClass = css.chevron + (open ? ' ' + css.chevronOpen : '')
 
   // Menu's right edge aligns to the trigger's right edge; its bottom sits 8px
@@ -156,20 +207,27 @@ export function ExpertSelect({ sessionId }: ExpertSelectProps) {
             {groups.map((group) => (
               <section key={group.title} role="group" aria-label={group.title} className={css.group}>
                 <div className={css.groupTitle}>{group.title}</div>
-                {group.list.map((e) => {
-                  const selected = current === e.id
+                {group.items.map((item) => {
+                  const selected = current !== null && current.kind === item.kind && current.id === item.id
+                  const meta = item.kind === 'team' && item.memberCount !== undefined
+                    ? `成员 ${item.memberCount} 人${item.leadName ? ` · 主理人 ${item.leadName}` : ''}`
+                    : ''
+                  const description = [meta, item.description].filter((part) => part.length > 0).join(' · ')
                   return (
                     <button
-                      key={e.id}
+                      key={`${item.kind}:${item.id}`}
                       type="button"
                       role="option"
                       aria-selected={selected}
                       className={css.option + (selected ? ' ' + css.selected : '')}
-                      onClick={() => { void choose(e.id) }}
+                      onClick={() => { void choose({ kind: item.kind, id: item.id }) }}
                     >
                       <span className={css.optionCopy}>
-                        <span className={css.optionTitle}>{e.displayName}</span>
-                        {e.description ? <span className={css.optionDesc}>{e.description}</span> : null}
+                        <span className={css.optionTitle}>
+                          {item.displayName}
+                          {item.kind === 'team' ? <span className={css.kindTag}>团队</span> : null}
+                        </span>
+                        {description ? <span className={css.optionDesc}>{description}</span> : null}
                       </span>
                       <span className={css.check} aria-hidden="true">
                         {selected ? <svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}

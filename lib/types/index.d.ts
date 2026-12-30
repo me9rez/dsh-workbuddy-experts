@@ -1,15 +1,15 @@
 /**
  * dsh-workbuddy-experts host plugin.
  *
- * Reuses the WorkBuddy experts marketplace (`expertType: "agent"` packages) in
- * DeepSeek Harness. In the web GUI each session gets an "expert" picker next
- * to the composer; choosing an expert injects that expert's persona into the
- * session's system prompt (merge mode — no `complete`, dsh tooling intact)
- * with no per-expert preset to maintain. Selections are persisted per session
- * and re-applied automatically when the agent is created/resumed, so the
- * choice survives refresh and full restarts.
- *
- * Scope (v1): single agents only — teams and connectors are ignored.
+ * Reuses the WorkBuddy experts marketplace (`expertType: "agent"` and
+ * `expertType: "team"` packages) in DeepSeek Harness. In the web GUI each
+ * session gets an "expert/team" picker next to the composer; choosing a single
+ * expert injects that expert's persona into the session's system prompt
+ * (merge mode — no `complete`, dsh tooling intact), and choosing a team injects
+ * the team lead's persona plus a DSH dispatch bridge (member table + subagent
+ * rules) while exposing the team's skill dirs. Selections are persisted per
+ * session and re-applied automatically when the agent is created/resumed, so
+ * the choice survives refresh and full restarts.
  */
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
@@ -18,13 +18,15 @@ export declare const name = "workbuddy-experts";
 export declare const inject: readonly ['agents', 'systemPrompt', 'skills'];
 /** Plugin configuration. */
 export interface Config {
-    /** Where the WorkBuddy experts marketplace lives (default `~/.workbuddy/plugins/marketplaces/experts/plugins`). */
+    /** Where the WorkBuddy experts marketplace lives (single experts and team packages; default `~/.workbuddy/plugins/marketplaces/experts/plugins`). */
     root?: string;
+    /** Optional dsh-side wb-market cache for additional teams (`expert_center.json` + `teams/`; default `~/.dsh/wb-market/experts`). */
+    teamsRoot?: string;
     /** Absolute/`~` file for the per-session selection state. */
     stateFile?: string;
     /** Absolute/`~` file for this plugin's own diagnostic log (default `~/.dsh-workbuddy-experts.log`). */
     logFile?: string;
-    /** Reject a persona larger than this many characters. */
+    /** Reject a persona larger than this many characters (applies to the lead persona only for teams). */
     maxPersonaBytes?: number;
     /** Prompt-section order override (default 0, the persona slot). */
     personaOrder?: number;

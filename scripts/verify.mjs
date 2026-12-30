@@ -11,11 +11,15 @@
 
 import { mkdtemp, writeFile, rm, readFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 
-import { loadCatalog, normalizePersona, stripFrontmatter } from '../src/catalog.ts'
-import { SelectionStore } from '../src/state.ts'
+import {
+  loadCatalog, loadTeams, buildTeamBridge, teamPersonaText,
+  normalizePersona, stripFrontmatter, neutralizeTemplate, TEAM_BRIDGE_MARKER,
+} from '../src/catalog.ts'
+import { SelectionStore, encodeSelection, decodeSelection } from '../src/state.ts'
+import { sessionIdOf } from '../src/expert-provider.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'dsh-workbuddy-experts-'))
 let passed = 0
@@ -33,7 +37,7 @@ async function check(name, fn) {
 }
 
 // ── catalog ────────────────────────────────────────────────────────────────
-await check('catalog: scans agent experts and ignores teams/unreadable', async () => {
+await check('catalog: scans agent experts and skips empty teams/unreadable', async () => {
   const senior = join(root, 'senior-expert')
   const team = join(root, 'some-team')
   await mkdir(join(senior, '.codebuddy-plugin'), { recursive: true })
@@ -53,12 +57,149 @@ await check('catalog: scans agent experts and ignores teams/unreadable', async (
   ])
 
   const catalog = await loadCatalog(root)
-  assert.equal(catalog.length, 1, 'only the agent expert is kept')
+  assert.equal(catalog.length, 1, 'only the non-empty agent expert is kept')
   const [entry] = catalog
+  assert.equal(entry.kind, 'expert')
   assert.equal(entry.id, 'senior-expert')
   assert.equal(entry.name, '吴八哥')
   assert.equal(entry.personas.length, 1)
   assert.ok(entry.personas[0].text.includes('你好'))
+})
+
+await check('catalog: parses team packages from root (teamInfo/members/agents) and keeps experts', async () => {
+  const pkgRoot = join(root, 'packages')
+  const teamDir = join(pkgRoot, 'chat-team')
+  const expertDir = join(pkgRoot, 'solo-expert')
+  await mkdir(join(teamDir, '.codebuddy-plugin'), { recursive: true })
+  await mkdir(join(teamDir, 'agents'), { recursive: true })
+  await mkdir(join(expertDir, '.codebuddy-plugin'), { recursive: true })
+  await mkdir(join(expertDir, 'agents'), { recursive: true })
+  await Promise.all([
+    writeFile(join(teamDir, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'chat-team',
+      expertType: 'team',
+      agentName: 'chat-team-lead',
+      displayName: { zh: '测试专家团' },
+      profession: { zh: '测试团队职责' },
+      displayDescription: { zh: '测试团队描述' },
+      defaultInitPrompt: { zh: '开始测试' },
+      avatar: 'avatars/team.png',
+      agents: ['./agents/chat-team-lead.md', './agents/worker-a.md'],
+      teamInfo: { leadAgent: 'chat-team-lead', memberAgents: ['worker-a'] },
+      members: [
+        { id: 'chat-team-lead', name: { zh: '团长' }, profession: { zh: '主理人' }, role: 'lead' },
+        { id: 'worker-a', name: { zh: '成员甲' }, profession: { zh: '分析师' }, role: 'member' },
+      ],
+    })),
+    writeFile(join(teamDir, 'agents', 'chat-team-lead.md'), '---\nname: chat-team-lead\n---\n# 主理人\n你是团长\n保留 {{literal}} 原样\n'),
+    writeFile(join(teamDir, 'agents', 'worker-a.md'), '---\nname: worker-a\ndisplayName: 成员甲\nprofession: 分析师\n---\n你是成员甲\n'),
+    writeFile(join(expertDir, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'solo-expert', expertType: 'agent', displayName: { zh: '单专家' }, agents: ['./agents/solo.md'],
+    })),
+    writeFile(join(expertDir, 'agents', 'solo.md'), '你是单专家\n'),
+  ])
+
+  const catalog = await loadCatalog(pkgRoot)
+  assert.equal(catalog.length, 2)
+  const team = catalog.find((entry) => entry.kind === 'team')
+  const expert = catalog.find((entry) => entry.kind === 'expert')
+  assert.ok(team !== undefined, 'team package discovered')
+  assert.ok(expert !== undefined && expert.id === 'solo-expert', 'single expert still discovered')
+
+  assert.equal(team.id, 'chat-team')
+  assert.equal(team.name, '测试专家团')
+  assert.equal(team.description, '测试团队描述')
+  assert.equal(team.defaultInitPrompt, '开始测试')
+  assert.equal(team.members.length, 2)
+  assert.equal(team.leadPersonaPath, resolve(teamDir, 'agents', 'chat-team-lead.md'))
+  assert.ok(team.leadPersonaText.includes('你是团长'))
+  assert.ok(team.leadPersonaText.includes('[literal:literal]'), 'lead persona {{ }} neutralized')
+  const worker = team.members.find((member) => member.id === 'worker-a')
+  assert.ok(worker !== undefined)
+  assert.equal(worker.role, 'member')
+  assert.equal(worker.name, '成员甲')
+  assert.equal(worker.duty, '分析师')
+  assert.ok(worker.personaPath !== null && isAbsolute(worker.personaPath))
+  assert.ok(worker.personaPath.endsWith(join('agents', 'worker-a.md')))
+  assert.ok(team.bridgeText.includes('worker-a'))
+  assert.ok(team.bridgeText.includes(worker.personaPath))
+  assert.ok(!team.bridgeText.includes('| `chat-team-lead` |'), 'lead excluded from member table')
+  assert.ok(team.bridgeText.includes('subagent'))
+  assert.ok(team.bridgeText.includes('run_in_background: false'))
+  assert.ok(team.bridgeText.includes('send_message'))
+  assert.ok(team.bridgeText.includes('read'))
+  assert.ok(team.bridgeText.includes(TEAM_BRIDGE_MARKER))
+})
+
+await check('teams: wb-market cache discovery, fallback lead, bridge neutralization and truncation', async () => {
+  const market = join(root, 'market')
+  const teamDir = join(market, 'teams', 'cache-team')
+  await mkdir(join(teamDir, 'skills', 'team-skill'), { recursive: true })
+  await Promise.all([
+    writeFile(join(market, 'expert_center.json'), JSON.stringify({
+      experts: [
+        {
+          id: 'CacheTeam', plugin: 'cache-team', expertType: 'team',
+          displayName: { zh: '缓存团' }, profession: { zh: '缓存职责' }, description: { zh: '缓存描述' },
+          members: [
+            { id: 'cache-lead', role: 'lead', displayName: { zh: '组长' }, profession: { zh: '主理人' } },
+            { id: 'cache-worker', role: 'member', displayName: { zh: '{{组员}}' }, profession: { zh: '执行' } },
+          ],
+        },
+        {
+          id: 'missing-team', plugin: 'missing-team', expertType: 'team',
+          displayName: { zh: '缺目录' }, members: [{ id: 'x', role: 'lead' }],
+        },
+      ],
+    })),
+    writeFile(join(teamDir, 'cache-worker.md'), '---\nname: cache-worker\n---\n你是组员\n'),
+    writeFile(join(teamDir, 'skills', 'team-skill', 'SKILL.md'), '---\nname: team-skill\ndescription: demo\n---\nbody\n'),
+  ])
+
+  const teams = await loadTeams(market)
+  assert.equal(teams.length, 1, 'team without local persona dir is skipped')
+  const [team] = teams
+  assert.equal(team.id, 'cache-team')
+  assert.equal(team.name, '缓存团')
+  assert.equal(team.members.length, 2)
+  assert.equal(team.leadPersonaPath, null)
+  assert.ok(team.leadPersonaText.includes('缓存团'), 'lead fallback mentions team name')
+  const worker = team.members.find((member) => member.id === 'cache-worker')
+  assert.ok(worker !== undefined && worker.personaPath !== null)
+  assert.ok(!team.bridgeText.includes('{{'), 'bridge neutralizes double braces')
+  assert.ok(team.bridgeText.includes('[literal:组员]'))
+  assert.ok(team.bridgeText.includes(worker.personaPath))
+  assert.ok(team.skillDirs.includes(resolve(teamDir, 'skills')))
+
+  const composed = teamPersonaText(team, 5)
+  assert.ok(composed.startsWith(team.leadPersonaText.slice(0, 5)))
+  assert.ok(composed.includes('[persona truncated at 5 bytes]'), 'only lead is truncated')
+  assert.ok(composed.includes(worker.personaPath), 'bridge appended in full')
+  assert.ok(composed.includes(TEAM_BRIDGE_MARKER))
+
+  // Missing teamsRoot and corrupt manifest must not throw.
+  assert.deepEqual(await loadTeams(join(root, 'no-such-market')), [])
+  const corrupt = join(root, 'corrupt-market')
+  await mkdir(join(corrupt, 'teams', 'orphan-team'), { recursive: true })
+  await writeFile(join(corrupt, 'expert_center.json'), '{ not json')
+  await writeFile(join(corrupt, 'teams', 'orphan-team', 'orphan-worker.md'), '---\nname: orphan-worker\n---\n执行者\n')
+  const orphan = await loadTeams(corrupt)
+  assert.equal(orphan.length, 1)
+  assert.equal(orphan[0].id, 'orphan-team')
+  assert.equal(orphan[0].members[0].id, 'orphan-worker')
+  assert.equal(orphan[0].members[0].role, 'lead')
+  assert.ok(orphan[0].leadPersonaText.includes('执行者'))
+})
+
+await check('teams: buildTeamBridge neutralizes member text and handles missing persona', () => {
+  const bridge = buildTeamBridge([
+    { id: 'lead', name: 'Lead', role: 'lead', duty: 'lead', personaPath: null, skillDirs: [] },
+    { id: 'm1', name: '{{evil}}', role: 'member', duty: '分析', personaPath: null, skillDirs: [] },
+  ])
+  assert.ok(bridge.includes('[literal:evil]'))
+  assert.ok(bridge.includes('人设文件缺失'))
+  assert.ok(bridge.includes('| `m1` |'))
+  assert.equal(neutralizeTemplate('a {{x}} b'), 'a [literal:x] b')
 })
 
 await check('catalog: normalizePersona expands CODEBUDDY_PLUGIN_ROOT and flags unknown vars', () => {
@@ -91,6 +232,51 @@ await check('state: selection persists across store instances (file truth)', asy
 
   const onDisk = JSON.parse(await readFile(file, 'utf8'))
   assert.equal(onDisk['session-alpha'], 'senior-expert')
+})
+
+await check('state: team/expert selection encoding is backward compatible with legacy expert ids', async () => {
+  assert.deepEqual(decodeSelection('senior-expert'), { kind: 'expert', id: 'senior-expert' })
+  assert.deepEqual(decodeSelection('team:tax-compliance-team'), { kind: 'team', id: 'tax-compliance-team' })
+  assert.equal(decodeSelection(null), null)
+  assert.equal(decodeSelection(''), null)
+  assert.equal(decodeSelection('team:'), null)
+  assert.equal(encodeSelection({ kind: 'expert', id: 'senior-expert' }), 'senior-expert')
+  assert.equal(encodeSelection({ kind: 'team', id: 'tax-compliance-team' }), 'team:tax-compliance-team')
+  assert.equal(encodeSelection(null), null)
+
+  // A legacy file with bare expert ids loads as experts; new writes encode teams.
+  const file = join(root, 'state', 'legacy.json')
+  await mkdir(join(root, 'state'), { recursive: true })
+  await writeFile(file, JSON.stringify({ 'legacy-session': 'senior-expert' }))
+  const store = new SelectionStore(file)
+  assert.deepEqual(await store.getSelection('legacy-session'), { kind: 'expert', id: 'senior-expert' })
+  await store.setSelection('team-session', { kind: 'team', id: 'chatlaw-team' })
+  await store.setSelection('clear-session', null)
+
+  const reread = new SelectionStore(file)
+  assert.deepEqual(await reread.getSelection('legacy-session'), { kind: 'expert', id: 'senior-expert' })
+  assert.deepEqual(await reread.getSelection('team-session'), { kind: 'team', id: 'chatlaw-team' })
+  assert.equal(await reread.getSelection('clear-session'), null)
+  const onDisk = JSON.parse(await readFile(file, 'utf8'))
+  assert.equal(onDisk['legacy-session'], 'senior-expert')
+  assert.equal(onDisk['team-session'], 'team:chatlaw-team')
+  assert.equal(onDisk['clear-session'], undefined)
+})
+
+await check('skill provider: subagent scope maps to its parent session id', () => {
+  const parent = { id: 'parent-session' }
+  const subagent = {
+    id: 'child-session',
+    session: {
+      id: 'child-session',
+      header: { origin: 'subagent', parentSession: 'parent-session' },
+    },
+  }
+  assert.equal(sessionIdOf(subagent), 'parent-session')
+  assert.equal(sessionIdOf({ id: 'plain-session', session: { id: 'plain-session', header: {} } }), 'plain-session')
+  assert.equal(sessionIdOf({ id: 'side-session', session: { id: 'side-session', header: { origin: 'side', parentSession: 'parent-session' } } }), 'side-session')
+  assert.equal(sessionIdOf(parent), 'parent-session')
+  assert.equal(sessionIdOf(null), null)
 })
 
 await check('catalog: neutralizes double-brace groups (strict interpolation safety)', () => {

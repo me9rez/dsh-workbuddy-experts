@@ -13,7 +13,34 @@ import { dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 
+export type SelectionKind = 'expert' | 'team'
+
+/** A selected catalog entry: a single expert or a team. */
+export interface Selection {
+  kind: SelectionKind
+  id: string
+}
+
 export type SelectionEntry = string | null
+
+/** Persisted value for a team selection; older files store bare expert ids. */
+export const TEAM_SELECTION_PREFIX = 'team:'
+
+/** Encode a selection for the state file (`team:<id>` for teams, plain id for experts). */
+export function encodeSelection(selection: Selection | null): string | null {
+  if (selection === null) return null
+  return selection.kind === 'team' ? `${TEAM_SELECTION_PREFIX}${selection.id}` : selection.id
+}
+
+/** Decode a state value; a legacy bare string is treated as a single expert id. */
+export function decodeSelection(raw: string | null | undefined): Selection | null {
+  if (typeof raw !== 'string' || raw.length === 0) return null
+  if (raw.startsWith(TEAM_SELECTION_PREFIX)) {
+    const id = raw.slice(TEAM_SELECTION_PREFIX.length)
+    return id.length > 0 ? { kind: 'team', id } : null
+  }
+  return { kind: 'expert', id: raw }
+}
 
 /** In-memory state plus an async-ready load + atomic-ish save. */
 export class SelectionStore {
@@ -37,17 +64,22 @@ export class SelectionStore {
     }
   }
 
-  /** The expert id selected for a session, or null when none. */
+  /** The raw persisted selection value (expert id or `team:<id>`), or null when none. */
   async get(sessionId: string): Promise<string | null> {
     await this.ready
     return this.data[sessionId] ?? null
   }
 
-  /** Set (or clear with null) a session's selection and persist it. */
-  async set(sessionId: string, expertId: string | null): Promise<void> {
+  /** The decoded selection for a session, or null when none. */
+  async getSelection(sessionId: string): Promise<Selection | null> {
+    return decodeSelection(await this.get(sessionId))
+  }
+
+  /** Set (or clear with null) a session's raw selection value and persist it. */
+  async set(sessionId: string, value: string | null): Promise<void> {
     await this.ready
-    if (expertId === null) delete this.data[sessionId]
-    else this.data[sessionId] = expertId
+    if (value === null) delete this.data[sessionId]
+    else this.data[sessionId] = value
     try {
       await mkdir(dirname(this.file), { recursive: true })
       await writeFile(this.file, JSON.stringify(this.data, null, 2), 'utf8')
@@ -56,7 +88,12 @@ export class SelectionStore {
     }
   }
 
-  /** All currently-persisted selections as `[sessionId, expertId]` pairs. */
+  /** Set (or clear with null) a typed selection and persist it. */
+  async setSelection(sessionId: string, selection: Selection | null): Promise<void> {
+    await this.set(sessionId, encodeSelection(selection))
+  }
+
+  /** All currently-persisted selections as `[sessionId, rawValue]` pairs. */
   async entries(): Promise<Array<[string, string]>> {
     await this.ready
     return Object.entries(this.data)

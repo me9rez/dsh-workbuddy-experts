@@ -13,13 +13,25 @@
  * same session id used by the selection store, so mapping is exact.
  */
 import type { SkillProvider, SkillProviderControl } from '@deepseek-ai/dsh-skill';
-import type { ExpertEntry } from './catalog.ts';
+/** Minimal shape a selected catalog entry needs for skill discovery. */
+export interface SkillSource {
+    id: string;
+    skillDirs: readonly string[];
+}
 /**
- * Resolve the selected expert for the requesting scope (the agent whose skills
- * catalog is being assembled). Return null to expose nothing for this scope.
+ * Resolve the selected catalog entry for the requesting scope (the agent whose
+ * skills catalog is being assembled). Return null to expose nothing.
  */
-export type ExpertForScope = (scope: unknown) => Promise<ExpertEntry | null>;
-/** Extract the session id from an agent scope (or null when not an agent). */
+export type ExpertForScope = (scope: unknown) => Promise<SkillSource | null>;
+/**
+ * Extract the session id from an agent scope (or null when not an agent).
+ *
+ * dsh 0.4.1 subagents run with their own Agent/session id; a subagent created
+ * from a selected session inherits that session's skills by mapping its scope
+ * to the direct parent session (`session.header.parentSession` when
+ * `origin === 'subagent'`). Deeper lineage is not walked, because only the
+ * child's own header is visible from its scope.
+ */
 export declare function sessionIdOf(scope: unknown): string | null;
 /**
  * Build a scope-gated skill provider.

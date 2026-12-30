@@ -1,11 +1,16 @@
 # dsh-workbuddy-experts bundle patch: mounts the plugin into the host
 # composition of a dsh profile. The plugin
-#   - scans the WorkBuddy experts marketplace for `expertType === "agent"`
-#     expert packages (persona + skills),
-#   - serves the expert catalog / per-session selection over HTTP,
-#   - injects the chosen expert's persona into that session's system prompt
-#     (merge mode: `deployment:persona`, not complete, so dsh tooling stays),
-#   - persists the selection per session across refresh/restart.
+#   - scans the WorkBuddy experts marketplace under `root` for packages of
+#     `expertType: "agent"` (single expert) and `expertType: "team"` (team:
+#     lead + members, personas in agents/<id>.md) and optionally adds cached
+#     teams from `teamsRoot` (`expert_center.json` + `teams/<plugin>/*.md`),
+#   - serves the expert + team catalog / per-session selection over HTTP,
+#   - injects the selected expert's persona (merge mode: `expert:persona`, not
+#     complete, so dsh tooling stays) or, for a team, the lead persona plus a
+#     DSH dispatch bridge (member table with absolute persona paths + subagent
+#     rules), and exposes the selected entry's skill dirs per session,
+#   - persists the selection per session across refresh/restart (`team:<id>`
+#     is stored for teams; a bare id remains a single expert).
 #
 # Install: `dsh plugin --profile <name> add <this package>` (npm or a local
 # path). `dsh plugin` pnpm-installs the package into the profile and reconciles
@@ -16,9 +21,17 @@
       # `name`. Quoted because `@` is a reserved indicator in YAML.
       name: '@me9rez/dsh-workbuddy-experts'
       config:
-        # Where the WorkBuddy experts, teams and lineages marketplace lives.
+        # WorkBuddy experts marketplace: immediate subdirectories are expert
+        # packages (expertType agent = single expert, team = expert team).
+        # Default: ~/.workbuddy/plugins/marketplaces/experts/plugins
         root: '~/.workbuddy/plugins/marketplaces/experts/plugins'
+        # Optional dsh-side wb-market cache used only for additional teams:
+        # reads `expert_center.json` (expertType team) + `teams/<plugin>/*.md`.
+        # Default: ~/.dsh/wb-market/experts ; teams already found under `root`
+        # win when ids collide. A missing/corrupt directory is ignored.
+        teamsRoot: '~/.dsh/wb-market/experts'
         # Absolute file for the per-session selection state (persists).
         stateFile: '~/.dsh-workbuddy-experts.json'
-        # Reject a persona larger than this (characters) with a warning.
+        # Reject a persona larger than this (characters) with a warning; for
+        # teams this caps the lead persona only (the bridge is always full).
         maxPersonaBytes: 65536

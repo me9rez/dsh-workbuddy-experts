@@ -1,15 +1,15 @@
 /**
  * dsh-workbuddy-experts host plugin.
  *
- * Reuses the WorkBuddy experts marketplace (`expertType: "agent"` packages) in
- * DeepSeek Harness. In the web GUI each session gets an "expert" picker next
- * to the composer; choosing an expert injects that expert's persona into the
- * session's system prompt (merge mode — no `complete`, dsh tooling intact)
- * with no per-expert preset to maintain. Selections are persisted per session
- * and re-applied automatically when the agent is created/resumed, so the
- * choice survives refresh and full restarts.
- *
- * Scope (v1): single agents only — teams and connectors are ignored.
+ * Reuses the WorkBuddy experts marketplace (`expertType: "agent"` and
+ * `expertType: "team"` packages) in DeepSeek Harness. In the web GUI each
+ * session gets an "expert/team" picker next to the composer; choosing a single
+ * expert injects that expert's persona into the session's system prompt
+ * (merge mode — no `complete`, dsh tooling intact), and choosing a team injects
+ * the team lead's persona plus a DSH dispatch bridge (member table + subagent
+ * rules) while exposing the team's skill dirs. Selections are persisted per
+ * session and re-applied automatically when the agent is created/resumed, so
+ * the choice survives refresh and full restarts.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -20,8 +20,14 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-skill'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { loadCatalog, type ExpertEntry } from './catalog.ts'
-import { SelectionStore, resolvePath, appendLogFile } from './state.ts'
+import {
+  loadCatalog, loadTeams, teamPersonaText,
+  type ExpertEntry, type TeamEntry,
+} from './catalog.ts'
+import {
+  SelectionStore, resolvePath, appendLogFile, decodeSelection,
+  type Selection,
+} from './state.ts'
 import type { PersonaDisposer } from './persona.ts'
 import { createExpertSkillProvider, sessionIdOf } from './expert-provider.ts'
 
@@ -31,13 +37,15 @@ export const inject = ['agents', 'systemPrompt', 'skills'] as const
 
 /** Plugin configuration. */
 export interface Config {
-  /** Where the WorkBuddy experts marketplace lives (default `~/.workbuddy/plugins/marketplaces/experts/plugins`). */
+  /** Where the WorkBuddy experts marketplace lives (single experts and team packages; default `~/.workbuddy/plugins/marketplaces/experts/plugins`). */
   root?: string
+  /** Optional dsh-side wb-market cache for additional teams (`expert_center.json` + `teams/`; default `~/.dsh/wb-market/experts`). */
+  teamsRoot?: string
   /** Absolute/`~` file for the per-session selection state. */
   stateFile?: string
   /** Absolute/`~` file for this plugin's own diagnostic log (default `~/.dsh-workbuddy-experts.log`). */
   logFile?: string
-  /** Reject a persona larger than this many characters. */
+  /** Reject a persona larger than this many characters (applies to the lead persona only for teams). */
   maxPersonaBytes?: number
   /** Prompt-section order override (default 0, the persona slot). */
   personaOrder?: number
@@ -45,6 +53,7 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   root: z.string().default('~/.workbuddy/plugins/marketplaces/experts/plugins'),
+  teamsRoot: z.string().default('~/.dsh/wb-market/experts'),
   stateFile: z.string().default('~/.dsh-workbuddy-experts.json'),
   logFile: z.string().default('~/.dsh-workbuddy-experts.log'),
   maxPersonaBytes: z.natural().default(65536),
@@ -91,16 +100,58 @@ function json(res: ServerResponse, code: number, body: unknown): void {
   res.end(text)
 }
 
-function personaLabels(expert: ExpertEntry): { displayName: string; profession: string; description: string } {
+function personaLabels(entry: ExpertEntry | TeamEntry): { displayName: string; profession: string; description: string } {
   return {
-    displayName: expert.name,
-    profession: expert.profession,
-    description: expert.description,
+    displayName: entry.name,
+    profession: entry.profession,
+    description: entry.description,
   }
+}
+
+type ParsedSelect = { ok: true; selection: Selection | null } | { ok: false; error: string }
+
+/**
+ * Parse `/select` body. Accepted forms:
+ *   - `{ kind: 'team', id }`, `{ kind: 'expert', id }`
+ *   - `{ teamId }`, `{ expertId }` (legacy expert form)
+ *   - a null `expertId`/`teamId`/`kind`/`id` clears the selection
+ */
+function parseSelectBody(body: Record<string, unknown>): ParsedSelect {
+  const kind = body.kind
+  const id = typeof body.id === 'string' && body.id.length > 0 ? body.id : null
+  const expertId = typeof body.expertId === 'string' && body.expertId.length > 0 ? body.expertId : null
+  const teamId = typeof body.teamId === 'string' && body.teamId.length > 0 ? body.teamId : null
+  if (body.expertId !== undefined && body.expertId !== null && typeof body.expertId !== 'string') {
+    return { ok: false, error: 'expertId must be a string or null' }
+  }
+  if (body.teamId !== undefined && body.teamId !== null && typeof body.teamId !== 'string') {
+    return { ok: false, error: 'teamId must be a string or null' }
+  }
+  if (body.id !== undefined && body.id !== null && typeof body.id !== 'string') {
+    return { ok: false, error: 'id must be a string or null' }
+  }
+  if (kind === 'team') {
+    const value = id ?? teamId
+    if (value === null) return { ok: false, error: 'missing team id' }
+    return { ok: true, selection: { kind: 'team', id: value } }
+  }
+  if (kind === 'expert') {
+    const value = id ?? expertId
+    if (value === null) return { ok: false, error: 'missing expert id' }
+    return { ok: true, selection: { kind: 'expert', id: value } }
+  }
+  if (kind !== undefined && kind !== null) {
+    return { ok: false, error: 'kind must be "expert", "team", or null' }
+  }
+  if (teamId !== null) return { ok: true, selection: { kind: 'team', id: teamId } }
+  if (expertId !== null) return { ok: true, selection: { kind: 'expert', id: expertId } }
+  // Legacy clear (`expertId: null` / omitted) or explicit null fields.
+  return { ok: true, selection: null }
 }
 
 export function apply(ctx: Context, config: Config): void {
   const root = resolvePath(config.root, '~/.workbuddy/plugins/marketplaces/experts/plugins')
+  const teamsRoot = resolvePath(config.teamsRoot, '~/.dsh/wb-market/experts')
   const stateFile = resolvePath(config.stateFile, '~/.dsh-workbuddy-experts.json')
   const logFile = resolvePath(config.logFile, '~/.dsh-workbuddy-experts.log')
   const maxBytes = config.maxPersonaBytes ?? 65536
@@ -112,16 +163,40 @@ export function apply(ctx: Context, config: Config): void {
     try { ctx.logger.info(`[workbuddy-experts] ${line}`) } catch { /* console best-effort */ }
   }
 
-  const catalogPromise = loadCatalog(root)
+  interface LoadedCatalog { experts: ExpertEntry[]; teams: TeamEntry[] }
+
+  // Single experts and team packages come from `root`; the optional wb-market
+  // cache (`teamsRoot`) contributes cached teams (e.g. tax-compliance-team)
+  // when the same id is not already provided by a root package.
+  const catalogPromise: Promise<LoadedCatalog> = (async (): Promise<LoadedCatalog> => {
+    const [entries, cachedTeams] = await Promise.all([loadCatalog(root), loadTeams(teamsRoot)])
+    const experts: ExpertEntry[] = []
+    const teams: TeamEntry[] = []
+    const teamIds = new Set<string>()
+    for (const entry of entries) {
+      if (entry.kind === 'team') {
+        if (teamIds.has(entry.id)) continue
+        teamIds.add(entry.id)
+        teams.push(entry)
+      } else {
+        experts.push(entry)
+      }
+    }
+    for (const team of cachedTeams) {
+      if (teamIds.has(team.id)) continue
+      teamIds.add(team.id)
+      teams.push(team)
+    }
+    return { experts, teams }
+  })()
   const store = new SelectionStore(stateFile)
 
   // Per-session persona TEXT, kept in memory and read synchronously at prompt
   // assembly. dsh renders the system prompt once per model step and a section's
   // `text` may be a function evaluated with that step's assembly context, so we
   // register ONE global persona section whose text resolves the CURRENT agent's
-  // session → here map. This makes the system prompt follow an expert switch on
-  // the very next step with no per-agent re-registration (the old per-agent
-  // `agent.ctx.systemPrompt.section` path proved unreliable).
+  // session → here map. This makes the system prompt follow an expert/team switch
+  // on the very next step with no per-agent re-registration.
   const personaTextBySession = new Map<string, string>()
   const disposePersonaSection = ctx.systemPrompt.section({
     name: 'expert:persona',
@@ -135,8 +210,8 @@ export function apply(ctx: Context, config: Config): void {
   // ONE scope-gated skill provider in the GLOBAL layer. `agent.ctx.skills`
   // throws ("not injected"), so we can't register per-agent scope layers; a
   // global provider is consulted by every session's `skills.snapshot({scope})`,
-  // and its `list` filters by the requesting session's selected expert, so
-  // only THAT expert's skills surface for that session.
+  // and its `list` filters by the requesting session's selected entry, so only
+  // THAT expert's (or team's) skills surface for that session.
   let expertProviderControl: { invalidate(): void } | null = null
   let skillProviderDispose: PersonaDisposer | null = null
   try {
@@ -144,10 +219,13 @@ export function apply(ctx: Context, config: Config): void {
       const provider = createExpertSkillProvider(ctx, control, async (scope) => {
         const sessionId = sessionIdOf(scope)
         if (sessionId === null) return null
-        const expertId = await store.get(sessionId)
-        if (expertId === null) return null
+        const selection = await store.getSelection(sessionId)
+        if (selection === null) return null
         const catalog = await catalogPromise
-        return catalog.find((e) => e.id === expertId) ?? null
+        if (selection.kind === 'team') {
+          return catalog.teams.find((team) => team.id === selection.id) ?? null
+        }
+        return catalog.experts.find((expert) => expert.id === selection.id) ?? null
       })
       expertProviderControl = provider as { invalidate(): void }
       return provider as never
@@ -166,34 +244,55 @@ export function apply(ctx: Context, config: Config): void {
     log('skills: catalog invalidated (selection/cleared changed)')
   }
 
-  /** Look up an expert by id (awaiting the catalog). */
-  async function findExpert(expertId: string): Promise<ExpertEntry | undefined> {
+  function truncatePersona(text: string): string {
+    return text.length > maxBytes ? `${text.slice(0, maxBytes)}\n\n[persona truncated at ${maxBytes} bytes]` : text
+  }
+
+  type PersonaResolution =
+    | { ok: true; text: string; team?: TeamEntry }
+    | { ok: false; error: string }
+
+  /** Resolve the injected persona text for a decoded selection. */
+  async function resolvePersona(selection: Selection): Promise<PersonaResolution> {
     const catalog = await catalogPromise
-    return catalog.find((e) => e.id === expertId)
+    if (selection.kind === 'team') {
+      const team = catalog.teams.find((candidate) => candidate.id === selection.id)
+      if (team === undefined) return { ok: false, error: `unknown team "${selection.id}"` }
+      return { ok: true, text: teamPersonaText(team, maxBytes), team }
+    }
+    const expert = catalog.experts.find((candidate) => candidate.id === selection.id)
+    if (expert === undefined) return { ok: false, error: `unknown expert "${selection.id}"` }
+    const primary = expert.personas[0]
+    if (primary === undefined) return { ok: false, error: `expert "${selection.id}" has no readable persona` }
+    return { ok: true, text: truncatePersona(primary.text) }
   }
 
   /**
-   * Apply (or clear) an expert for a session. Persists the selection, updates
-   * the in-memory persona table (read synchronously by the global persona
-   * section at the next assembly), and refreshes the skill catalog cache.
+   * Apply (or clear) an expert/team selection for a session. Validates and
+   * resolves the persona first, then persists the selection, updates the
+   * in-memory persona table (read synchronously by the global persona section at
+   * the next assembly), and refreshes the skill catalog cache.
    */
-  async function select(sessionId: SessionId, expertId: string | null): Promise<{ ok: boolean; applied: boolean; error?: string }> {
-    await store.set(sessionId, expertId)
-    if (expertId === null) {
+  async function select(sessionId: SessionId, selection: Selection | null): Promise<{ ok: boolean; applied: boolean; error?: string }> {
+    if (selection === null) {
+      await store.setSelection(sessionId, null)
       personaTextBySession.delete(String(sessionId))
       await refreshExpertSkills()
       return { ok: true, applied: false }
     }
 
-    const expert = await findExpert(expertId)
-    if (expert === undefined) return { ok: false, applied: false, error: `unknown expert "${expertId}"` }
-    const primary = expert.personas[0]
-    if (primary === undefined) return { ok: false, applied: false, error: `expert "${expertId}" has no readable persona` }
+    const resolved = await resolvePersona(selection)
+    if (!resolved.ok) return { ok: false, applied: false, error: resolved.error }
 
-    const text = primary.text.length > maxBytes ? `${primary.text.slice(0, maxBytes)}\n\n[persona truncated at ${maxBytes} bytes]` : primary.text
-    personaTextBySession.set(String(sessionId), text)
-    log(`select "${expertId}": persona text staged (${text.length} chars); next assembly reflects it`)
-
+    await store.setSelection(sessionId, selection)
+    personaTextBySession.set(String(sessionId), resolved.text)
+    if (selection.kind === 'team') {
+      const members = resolved.team?.members.filter((member) => member.role !== 'lead').length ?? 0
+      const skills = resolved.team?.skillDirs.length ?? 0
+      log(`select team "${selection.id}": persona text staged (${resolved.text.length} chars, ${members} member(s), ${skills} skill dir(s)); next assembly reflects it`)
+    } else {
+      log(`select "${selection.id}": persona text staged (${resolved.text.length} chars); next assembly reflects it`)
+    }
     await refreshExpertSkills()
     return { ok: true, applied: true }
   }
@@ -205,11 +304,11 @@ export function apply(ctx: Context, config: Config): void {
     const rawId = agent.id
     if (typeof rawId !== 'string') return
     const id = SessionId(rawId)
-    const expertId = await store.get(rawId)
-    if (expertId === null) return
-    log(`agent/created ${rawId} -> replay persisted expert "${expertId}"`)
+    const selection = await store.getSelection(rawId)
+    if (selection === null) return
+    log(`agent/created ${rawId} -> replay persisted ${selection.kind} "${selection.id}"`)
     try {
-      await select(id, expertId)
+      await select(id, selection)
     } catch (error: unknown) {
       log(`re-apply for "${rawId}" failed: ${String(error)}`)
     }
@@ -223,14 +322,32 @@ export function apply(ctx: Context, config: Config): void {
     if (webServer === undefined) return
     webRegistered = true
 
-    // Expert catalog (metadata only — no persona bodies over the wire).
+    // Expert + team catalog (metadata only — no persona bodies over the wire).
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${PLUGIN_BASE}/catalog`,
       handler: async (_req, res) => {
         const catalog = await catalogPromise
         json(res, 200, {
-          experts: catalog.map((e) => ({ id: e.id, ...personaLabels(e), avatar: e.avatar, defaultInitPrompt: e.defaultInitPrompt })),
+          experts: catalog.experts.map((e) => ({
+            kind: 'expert',
+            id: e.id,
+            ...personaLabels(e),
+            avatar: e.avatar,
+            defaultInitPrompt: e.defaultInitPrompt,
+          })),
+          teams: catalog.teams.map((team) => {
+            const lead = team.members.find((member) => member.role === 'lead')
+            return {
+              kind: 'team',
+              id: team.id,
+              ...personaLabels(team),
+              avatar: team.avatar,
+              defaultInitPrompt: team.defaultInitPrompt,
+              leadName: lead?.name ?? null,
+              memberCount: team.members.filter((member) => member.role !== 'lead').length,
+            }
+          }),
         })
       },
     }), 'workbuddy-experts: catalog route')
@@ -242,25 +359,37 @@ export function apply(ctx: Context, config: Config): void {
       handler: async (req, res) => {
         const id = new URL(req.url ?? '/', 'http://x').searchParams.get('id')
         if (id === null) return json(res, 400, { error: 'missing session id' })
-        json(res, 200, { sessionId: id, expertId: await store.get(id) })      },
+        const selection = await store.getSelection(id)
+        json(res, 200, {
+          sessionId: id,
+          kind: selection?.kind ?? null,
+          expertId: selection?.kind === 'expert' ? selection.id : null,
+          teamId: selection?.kind === 'team' ? selection.id : null,
+        })
+      },
     }), 'workbuddy-experts: current route')
 
-    // Select/clear an expert for a session (`{ sessionId, expertId }`, null clears).
+    // Select/clear an expert or team for a session. Accepts `{kind, id}`,
+    // `{expertId}`, `{teamId}`, or null fields to clear (legacy compatible).
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${PLUGIN_BASE}/select`,
       handler: async (req, res) => {
         if (req.method !== 'POST') return json(res, 405, { error: 'use POST' })
-        let body: { sessionId?: unknown; expertId?: unknown }
+        let body: Record<string, unknown>
         try {
-          body = (await readJsonBody(req)) as { sessionId?: unknown; expertId?: unknown }
+          const parsed = await readJsonBody(req)
+          body = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? parsed as Record<string, unknown>
+            : {}
         } catch {
           return json(res, 400, { error: 'invalid JSON body' })
         }
-        const sessionId = typeof body.sessionId === 'string' ? body.sessionId : null
-        const expertId = body.expertId === null || body.expertId === undefined ? null : typeof body.expertId === 'string' ? body.expertId : null
+        const sessionId = typeof body.sessionId === 'string' && body.sessionId.length > 0 ? body.sessionId : null
         if (sessionId === null) return json(res, 400, { error: 'missing sessionId' })
-        const result = await select(SessionId(sessionId), expertId)
+        const parsed = parseSelectBody(body)
+        if (!parsed.ok) return json(res, 400, { error: parsed.error })
+        const result = await select(SessionId(sessionId), parsed.selection)
         json(res, result.ok ? 200 : 400, result)
       },
     }), 'workbuddy-experts: select route')
@@ -284,15 +413,15 @@ export function apply(ctx: Context, config: Config): void {
   // Restore persisted selections (persona table + skills) at startup.
   void (async () => {
     try {
-      const entries = await store.entries()
       const catalog = await catalogPromise
-      for (const [sessionId, expertId] of entries) {
-        if (expertId === null) continue
-        const expert = catalog.find((e) => e.id === expertId)
-        if (expert === undefined || expert.personas[0] === undefined) continue
-        const primary = expert.personas[0]
-        const text = primary.text.length > maxBytes ? `${primary.text.slice(0, maxBytes)}\n\n[persona truncated at ${maxBytes} bytes]` : primary.text
-        personaTextBySession.set(sessionId, text)
+      log(`catalog: ${catalog.experts.length} expert(s), ${catalog.teams.length} team(s)`)
+      const entries = await store.entries()
+      for (const [sessionId, raw] of entries) {
+        const selection = decodeSelection(raw)
+        if (selection === null) continue
+        const resolved = await resolvePersona(selection)
+        if (!resolved.ok) continue
+        personaTextBySession.set(sessionId, resolved.text)
       }
       await refreshExpertSkills()
       log(`startup restore: ${personaTextBySession.size} session(s) restored`)

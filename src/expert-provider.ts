@@ -15,18 +15,38 @@
 
 import type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProvider, SkillProviderControl } from '@deepseek-ai/dsh-skill'
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem'
-import type { ExpertEntry } from './catalog.ts'
+
+/** Minimal shape a selected catalog entry needs for skill discovery. */
+export interface SkillSource {
+  id: string
+  skillDirs: readonly string[]
+}
 
 /**
- * Resolve the selected expert for the requesting scope (the agent whose skills
- * catalog is being assembled). Return null to expose nothing for this scope.
+ * Resolve the selected catalog entry for the requesting scope (the agent whose
+ * skills catalog is being assembled). Return null to expose nothing.
  */
-export type ExpertForScope = (scope: unknown) => Promise<ExpertEntry | null>
+export type ExpertForScope = (scope: unknown) => Promise<SkillSource | null>
 
-/** Extract the session id from an agent scope (or null when not an agent). */
+/**
+ * Extract the session id from an agent scope (or null when not an agent).
+ *
+ * dsh 0.4.1 subagents run with their own Agent/session id; a subagent created
+ * from a selected session inherits that session's skills by mapping its scope
+ * to the direct parent session (`session.header.parentSession` when
+ * `origin === 'subagent'`). Deeper lineage is not walked, because only the
+ * child's own header is visible from its scope.
+ */
 export function sessionIdOf(scope: unknown): string | null {
-  const agent = scope as { id?: unknown; session?: { id?: unknown } } | null | undefined
+  const agent = scope as {
+    id?: unknown
+    session?: { id?: unknown; header?: { origin?: unknown; parentSession?: unknown } }
+  } | null | undefined
   if (agent === null || agent === undefined) return null
+  const header = agent.session?.header
+  if (header !== undefined && header.origin === 'subagent' && typeof header.parentSession === 'string') {
+    return header.parentSession
+  }
   if (typeof agent.id === 'string') return agent.id
   if (agent.session !== null && typeof agent.session === 'object' && typeof agent.session.id === 'string') {
     return agent.session.id
@@ -48,14 +68,14 @@ export function createExpertSkillProvider(
   // Reuse one FileSystemSkillProvider per expert (they hold watchers/state).
   const innerByExpert = new Map<string, FileSystemSkillProvider>()
 
-  const innerFor = (expert: ExpertEntry, name: string): FileSystemSkillProvider => {
+  const innerFor = (expert: SkillSource, name: string): FileSystemSkillProvider => {
     const tag = `${expert.id}:${name}`
     let inner = innerByExpert.get(tag)
     if (inner === undefined) {
       inner = new FileSystemSkillProvider(ctx as never, control, {
         providerName: `experts:${expert.id}`,
         includeDefaultRoots: false,
-        customSkillDirs: expert.skillDirs.map((p) => p),
+        customSkillDirs: [...expert.skillDirs],
       } as never)
       innerByExpert.set(tag, inner)
     }
