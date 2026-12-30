@@ -18,21 +18,23 @@ import { fileURLToPath } from 'node:url'
 import { transform } from 'lightningcss'
 import { defineConfig, type UserConfig } from 'tsdown'
 
-/** 浏览器模块表应答的平台种子条目（视为外部依赖）。 */
+/**
+ * 0.4.1 浏览器模块表应答的平台种子条目（视为外部依赖）。
+ * React 由 `@deepseek-ai/dsh-client-ui-react` 行提供；DSH 客户端包按
+ * `/client` 子路径注册（见 `@deepseek-ai/dsh-client-ui-slots` /
+ * `dsh-client-ui-primitives` 的导出名）。
+ */
 const PLATFORM_MODULES = [
-  'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
-  '@deepseek-ai/dsh-client-ui-slots',
-  '@deepseek-ai/dsh-client-web-react',
-  '@deepseek-ai/dsh-client-ui-primitives',
-  '@deepseek-ai/dsh-client-ui-attachment',
-  '@deepseek-ai/dsh-client-schema-form',
+  'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client',
+  '@deepseek-ai/cordis',
+  '@deepseek-ai/dsh-client-store',
+  '@deepseek-ai/dsh-client-ui-slots/client',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
+  '@deepseek-ai/dsh-client-ui-conversation/client',
 ]
 
-/** 运行时 store 引擎：约定的豁免项，运行时作为外部依赖。 */
-const RUNTIME_STORE_EXEMPTION = '@deepseek-ai/dsh-client-runtime/client'
-
 /** 从加载器模块表解析得到的外部依赖。 */
-const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES, RUNTIME_STORE_EXEMPTION]
+const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES]
 
 /** 客户端 bundle 可内联的线/类型层（不存在共享运行时身份）。 */
 const INLINE_SAFE = /^@deepseek-ai\/dsh-(host-apiproxy|session|llm|tools|brand)(\/|$)/

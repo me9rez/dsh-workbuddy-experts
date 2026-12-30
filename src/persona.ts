@@ -8,18 +8,19 @@
  * persona here makes the next step carry the new identity, and re-registering
  * (after disposing the old one) switches it immediately.
  *
- * We register under the reserved `deployment:persona` section name at order 0,
- * which dsh treats as scoped-shadows-global: it replaces the deployment's
- * default persona for this agent without `complete: true`, so the harness
- * identity, tool guidance and runtime context are all preserved (the user's
- * chosen "merge / keep dsh tooling" mode).
+ * We register under the reserved `deployment:persona-prefix` section name at
+ * order 0 (dsh 0.4.1 rename of `deployment:persona`), which dsh treats as
+ * scoped-shadows-global: it replaces the deployment's default persona for this
+ * agent without `complete: true`, so the harness identity, tool guidance and
+ * runtime context are all preserved (the user's chosen "merge / keep dsh
+ * tooling" mode).
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 
 /** The reserved global persona section name; a scoped shadow overrides it. */
-export const PERSONA_SECTION = 'deployment:persona'
+export const PERSONA_SECTION = 'deployment:persona-prefix'
 /** Prompt order of the persona slot (the first section a model reads). */
 export const PERSONA_ORDER = 0
 

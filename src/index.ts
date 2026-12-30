@@ -24,7 +24,6 @@ import { loadCatalog, type ExpertEntry } from './catalog.ts'
 import { SelectionStore, resolvePath, appendLogFile } from './state.ts'
 import type { PersonaDisposer } from './persona.ts'
 import { createExpertSkillProvider, sessionIdOf } from './expert-provider.ts'
-import type {} from '@deepseek-ai/dsh-skill'
 
 /** Plugin identity / entry points. */
 export const name = 'workbuddy-experts'
@@ -199,21 +198,21 @@ export function apply(ctx: Context, config: Config): void {
     return { ok: true, applied: true }
   }
 
-  // Re-apply persisted selections when an agent is created/resumed. Swapping is
-  // a dispose-then-register pair, so a late duplicate of the same selection is
-  // idempotent.
-  ctx.on('agent/created', (_subject: unknown, payload?: { agent?: { id?: string } }) => {
-    const agent = payload?.agent
-    const rawId = agent?.id
+  // Re-apply persisted selections when an agent is created/resumed. dsh 0.4.1
+  // emits `agent/created` as a serial event whose payload is the single
+  // listener argument (no separate subject argument).
+  ctx.on('agent/created', async ({ agent }) => {
+    const rawId = agent.id
     if (typeof rawId !== 'string') return
     const id = SessionId(rawId)
-    void store.get(rawId).then((expertId) => {
-      if (expertId === null) return
-      log(`agent/created ${rawId} -> replay persisted expert "${expertId}"`)
-      void select(id, expertId).catch((error: unknown) => {
-        log(`re-apply for "${rawId}" failed: ${String(error)}`)
-      })
-    })
+    const expertId = await store.get(rawId)
+    if (expertId === null) return
+    log(`agent/created ${rawId} -> replay persisted expert "${expertId}"`)
+    try {
+      await select(id, expertId)
+    } catch (error: unknown) {
+      log(`re-apply for "${rawId}" failed: ${String(error)}`)
+    }
   })
 
   // ── HTTP data channel (the browser select reads/writes through this) ──────

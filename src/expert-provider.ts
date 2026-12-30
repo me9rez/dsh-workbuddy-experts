@@ -13,7 +13,7 @@
  * same session id used by the selection store, so mapping is exact.
  */
 
-import type { SkillCandidate, SkillDefinition, SkillProvider, SkillProviderControl } from '@deepseek-ai/dsh-skill'
+import type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProvider, SkillProviderControl } from '@deepseek-ai/dsh-skill'
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem'
 import type { ExpertEntry } from './catalog.ts'
 
@@ -67,7 +67,7 @@ export function createExpertSkillProvider(
     invalidate(): void {
       control.invalidate()
     },
-    async list(options: { cwd?: string; scope?: unknown; signal?: AbortSignal }): Promise<readonly SkillCandidate[]> {
+    async list(options: SkillLookupOptions & { scope?: unknown }): Promise<readonly SkillCandidate[]> {
       const expert = await expertForScope(options.scope)
       if (expert === null || expert.skillDirs.length === 0) return []
       const inner = innerFor(expert, 'list')
@@ -78,7 +78,7 @@ export function createExpertSkillProvider(
       // provider.name` and drops a mismatch, so rebrand them to THIS provider.
       return raw.map((candidate) => ({ ...candidate, provider: 'experts' }))
     },
-    async get(candidate: SkillCandidate, options: { scope?: unknown; signal?: AbortSignal }): Promise<SkillDefinition | undefined> {
+    async get(candidate: SkillCandidate, options: SkillLookupOptions & { scope?: unknown }): Promise<SkillDefinition | undefined> {
       const expert = await expertForScope(options.scope)
       if (expert === null) return undefined
       const inner = innerFor(expert, 'get')

@@ -5,8 +5,11 @@
  * host to (re)inject that expert's persona into the session.
  */
 
-import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
-// Type-only import: loads the slots contract module for module augmentation.
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+// Type-only imports: bring the renderer's `ctx.slots` service and the
+// conversation SlotMap augmentation into this program.
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { ExpertSelect, type ExpertSelectProps } from './ExpertSelect.tsx'
 
@@ -29,6 +32,6 @@ export function apply(ctx: ClientContext): void {
     name: EXPERT_SLOT,
     id: 'workbuddy-experts',
     order: 10,
-    inject: (sessionId: SessionId): ExpertSelectProps => ({ sessionId }),
+    inject: (sessionId: string): ExpertSelectProps => ({ sessionId }),
   }, ExpertSelect))
 }

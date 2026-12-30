@@ -4,7 +4,7 @@
  * reads/writes the host's HTTP channel, so choosing an expert there tells the
  * host to (re)inject that expert's persona into the session.
  */
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client';
+import type { Context as ClientContext } from '@deepseek-ai/cordis';
 /** Required client service: the UI slot registry. */
 export declare const inject: readonly ['slots'];
 /**
