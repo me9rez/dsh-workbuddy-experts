@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "WorkBuddy Experts",
-    "description": "Pick a locally downloaded WorkBuddy single expert or team beside the composer, or browse the local WorkBuddy library from the sidebar Local Experts page: single experts inject their persona, teams inject the lead persona plus a subagent dispatch bridge, with per-session skills and persisted selections across restarts.",
+    "description": "Pick a locally downloaded WorkBuddy single expert or team beside the composer: single experts inject their persona, teams inject the lead persona plus a subagent dispatch bridge, with per-session skills, persisted selections and explicit persona revocation on switch/clear. The read-only Local Experts sidebar page browses the local library and previews SKILL.md, text attachments and member/single-expert personas; no network, downloads or installs.",
     "detail": "docs/DETAIL.md"
   }
 }

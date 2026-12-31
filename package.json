@@ -1,7 +1,7 @@
 {
   "name": "@me9rez/dsh-workbuddy-experts",
   "version": "0.5.2",
-  "description": "Reuse WorkBuddy experts already downloaded locally in DeepSeek Harness: each session picks an expert or team via an in-composer select; a single expert injects its persona, a team injects the lead persona plus a DSH subagent dispatch bridge, and bundled skills become available per session; selections persist across refresh/restart. A read-only sidebar page lists the local WorkBuddy experts and teams.",
+  "description": "Use WorkBuddy experts and teams already downloaded locally in DeepSeek Harness: per-session expert/team selection with persona injection, team dispatch bridge, per-session skills, persisted selections and explicit persona revocation on switch/clear; a read-only local expert library with skill, attachment and member-persona previews. Local only: no network, no downloads or installs.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",

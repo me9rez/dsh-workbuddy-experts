@@ -28,7 +28,7 @@
 │   │              text 为函数: 每步按 context.agent.id 读内存表)
 │   ├─ 技能       全局 scope 门控 SkillProvider:
 │   │              list(options.scope)→sessionId→所选条目→其 skills
-│   ├─ 本地市场   本地 root 扫描结果 → 只读投影（元数据/成员/技能/头像）
+│   ├─ 本地专家库 本地 root 扫描结果 → 只读投影（元数据/成员/技能/头像）
 │   ├─ HTTP       catalog / current / select / market/{catalog,detail,avatar,skill,skill-file,member}
 │   └─ 日志        <dshHome>/workbuddy-experts/workbuddy-experts.log
 └──────────────────────────────────────────────────────────┘
@@ -53,6 +53,9 @@
 - 独立专家注入其 `agents/*.md` 人设；专家团注入主理人人设（`maxPersonaBytes` 只截它）+ 团队桥接段
   （成员表、人设文件绝对路径、`subagent`/`read`/`run_in_background: false`/`send_message` 调度规则），
   两段都做 `{{...}}` 中和；成员人设留在包内不复制。
+- 0.5.2 起 `expert:persona` 注册带自定义 `replacement`/`retirement` 通知（中英双语），明确说明所有先前的
+  专家/专家团人设与团队桥接内容（包括初始系统提示中的那一段）均被取代或撤销；清空选择时内存表写入明确的
+  中文撤销指令（不再返回空字符串），`maxPersonaBytes` 不截通知与撤销文本，避免模型把初始人设当基础身份。
 
 ### 2.2 技能：全局层 + `options.scope` 门控（不是 per-agent provider）
 
@@ -69,17 +72,17 @@
 客户端 slot 注入的 `sessionId`、`agent.id`、`agent.session.id`、`SelectionStore` 的键是同一个值，
 因此人设函数与技能门控都能精确落到对应会话。
 
-### 2.4 本地专家库与预览（0.5.0，预览 0.5.1）
+### 2.4 本地专家库与预览（0.5.x）
 
-- 只扫描配置的本地 `root`（WorkBuddy 已下载并解压的专家/团队完整包），不加载市场安装目录，
+- 只扫描配置的本地 `root`（WorkBuddy 已下载并解压的专家/团队完整包），不读写任何缓存或安装目录，
   不联网、不下载、不缓存、不安装/卸载。
 - `src/market.ts` 是纯只读投影：把 `loadCatalog(root)` 的 `ExpertEntry`/`TeamEntry` 映射为页面元数据
   （`id`/`kind`/`name`/`profession`/`description`/`tags`/`categoryId`/`avatar`/`memberCount`/`leadName`/`skillCount` 等），
   detail 额外返回团队成员与技能列表（读取条目 `skillDirs` 下 `SKILL.md` 的 `name`/`description`，支持直接技能目录与
   `skills/` 容器，按名称去重）。
 - HTTP 路由只读：`GET /market/catalog`（支持 `q`/`kind`/`category` 过滤）、`GET /market/detail?id=`、
-  `GET /market/avatar?id=&member=`（只读取扫描到的包内头像，路径限制在 package root 内）。不再提供
-  `/market/install`、`/market/uninstall`、`/market/refresh`。
+  `GET /market/avatar?id=&member=`（只读取扫描到的包内头像，路径限制在 package root 内）；不含任何安装、
+  卸载、刷新或联网路由。
 - 预览读取（0.5.1，纯逻辑 `readMarketSkill` / `readMarketSkillFile` / `readMarketMember`，可离线测试）：
   - `GET /market/skill?plugin=&skill=`：按与 `listSkills` 一致的直接技能目录/容器子目录扫描定位技能（支持目录名或
     frontmatter `name`），返回技能 `id`/`name`/`description`、所属 `plugin`、SKILL.md `content` 与附件列表
@@ -102,7 +105,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/index.ts` | 宿主入口：Config/apply；目录扫描、持久化、人设段、技能门控 provider、本地市场只读路由、HTTP、日志、启动恢复/卸载 |
+| `src/index.ts` | 宿主入口：Config/apply；目录扫描、持久化、人设段与撤销通知、技能门控 provider、本地专家库只读路由、HTTP、日志、启动恢复/卸载 |
 | `src/catalog.ts` | 纯逻辑：扫描 `root` 下的专家/团队包、解析 `plugin.json`（含标签/分类/成员头像）、归一化人设（frontmatter 剥离、`${CODEBUDDY_PLUGIN_ROOT}` 绝对化、`${VAR}` 标记、`{{...}}` 中和）、生成团队桥接段 |
 | `src/market.ts` | 纯逻辑：本地专家库只读投影 + 预览读取（列表/详情/筛选/技能扫描/头像路径安全/技能正文与附件/技能文本文件/成员人设，含路径穿越与符号链接校验），无网络无缓存无安装 |
 | `src/persona.ts` | 人设段常量/登记助手（全局函数式段的 text 生成） |
@@ -131,4 +134,4 @@
 - **人设按会话隔离，技能也按会话隔离**（scope 门控）；子代理仅映射直接父会话。跨会话互不泄漏。
 - 技能 provider 内层用 `FileSystemSkillProvider` 做发现；候选/定义 `provider` 字段统一改写为 `'experts'`。
 - 客户端下拉为 portal + fixed，规避通栏 dock 拉伸与外点吞点击（详见 docs/layout-debug.md）。
-- 本地专家库只读：不联网、不下载、不安装/卸载/刷新，不创建/读写市场缓存；新下载的包需重启 dsh 后出现。完整限制与验证记录见 README 与 docs/VERIFICATION.md。
+- 本地专家库只读：不联网、不下载、不安装/卸载/刷新，不创建/读写缓存或安装目录；新下载的包需重启 dsh 后出现。完整限制与验证记录见 README 与 docs/VERIFICATION.md。

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "WorkBuddy 专家",
-    "description": "在输入框旁选择本机 WorkBuddy 已下载的单专家或专家团，或从侧边栏「本地专家」只读浏览本地专家库：单专家注入其独立人设，专家团注入主理人人设与 subagent 调度桥接；支持按会话隔离技能并跨重启持久化选择。",
+    "description": "在 DeepSeek Harness 输入框旁选择本机 WorkBuddy 已下载的单专家或专家团：单专家注入人设，专家团注入主理人人设与 subagent 调度桥接段；技能按会话隔离，选择跨重启持久化，切换/清空时显式撤销旧人设。侧边栏「本地专家」只读浏览本地专家库，并预览技能 SKILL.md、文本附件与成员/单专家人设；不联网、不下载、不安装。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
