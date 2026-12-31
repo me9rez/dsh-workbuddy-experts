@@ -2,10 +2,10 @@
 
 按功能/版本整理的验证清单。实测均在隔离的临时 `DSH_HOME` 与临时端口上进行，测后清理，不触碰日常用户目录。
 
-## 自动化检查（当前 0.5.1）
+## 自动化检查（当前 0.5.2）
 
 - `pnpm typecheck`、`pnpm build`、`pnpm verify` 通过（tsc host + tsc client + tsdown client bundle）；`lib/client.js` 为 `window.__ModuleLoader__.load(...)` 形态，仅外部依赖 `react` / `react-dom` / `react/jsx-runtime`（由 0.4.1 的 `@deepseek-ai/dsh-client-ui-react` 模块表提供）。
-- `scripts/verify.mjs` 离线冒烟测试共 19 项（纯逻辑，无需 dsh 运行时、网络或构建）：
+- `scripts/verify.mjs` 离线冒烟测试共 20 项（纯逻辑，无需 dsh 运行时、网络或构建）：
   - **catalog**：`root` 下独立专家与团队包扫描（`teamInfo`/`members`/`agents`）、损坏包/空团队跳过、`root` 不存在或为空返回空 catalog、`agents/*.md` 人设读取、frontmatter 剥离、`${CODEBUDDY_PLUGIN_ROOT}` 展开与未知变量标记、`{{...}}` 中和。
   - **团队**：缺失主理人 md 的兜底文本与技能目录去重；桥接文本包含成员表与 `subagent`/`read`/`run_in_background: false`/`send_message` 规则；成员文本中和；`maxPersonaBytes` 仅截主理人。
   - **状态与路径**：选择跨实例持久化；`team:<id>` 编码与旧状态文件向后兼容；`DSH_HOME` 下的默认状态/日志路径及 `~/`、绝对路径覆盖；旧 `~/.dsh-workbuddy-experts.json` 一次性复制迁移（保留旧文件）。
@@ -14,8 +14,18 @@
   - **技能预览（0.5.1）**：`readMarketSkill` 返回 SKILL.md 正文、技能 id/name/description/所属 plugin 与按路径排序的附件（排除 SKILL.md、隐藏文件与符号链接）；frontmatter `name` 别名可定位技能目录；团队技能可读；附件超过 100 个时截断并标记 `attachmentsTruncated`；未知专家/技能 404、`..`/绝对路径 400、符号链接技能目录逃逸 404。
   - **技能文件预览（0.5.1）**：`readMarketSkillFile` 返回文本内容与大小，空文件正常；拒绝 `../`、嵌套穿越、反斜杠、POSIX/Windows 绝对路径、非白名单后缀、二进制内容（NUL）、超 256KB（413）与符号链接逃逸（400）；缺失文件 404。
   - **成员人设预览（0.5.1）**：`readMarketMember` 读取团队主理人/成员与单专家主理人人设原文、角色与相对 `root` 的来源路径；未知专家/成员、无本地人设文件的成员 404；非法成员标识、`..` 越界人设路径（包外）与符号链接人设逃逸 400；超 512KB 人设 413。
+  - **专家人设通知（0.5.2）**：`createExpertPersonaSection` 返回 `expert:persona` section、自定义 `replacement` 与 `retirement`（均含 `expert:persona`/`initial`/`初始`，明确覆盖初始系统提示中的人设）；清空文本 `EXPERT_PERSONA_REVOKED_TEXT` 非空且含撤销/初始系统提示/expert:persona/默认助手身份/不要沿用；按 DSH `assembleSystemAdmission` 语义断言：空文本→非空不加替换通知、非空→非空带自定义通知+新文本、非空→撤销文本带自定义通知+撤销指令、相同内容不重复发送、清空后再选仍带通知。
 
 ## 功能验证记录
+
+### 0.5.2 — 清空/切换专家的人设撤销通知（dsh 0.4.1-alpha.1 实测）
+
+- 真实 DSH admission 组合验证：临时目录复制 `@deepseek-ai/dsh-system-prompt/src/admission.ts`（改写为加载本机 `@deepseek-ai/dsh-llm` 的 `createMessage`），导入本插件 `src/persona.ts` 的 `createExpertPersonaSection`，依次执行三态及边界转换：
+  - 空文本→非空（首次选 `product-pm-expert`）：admission 追加 active section，仅含人设文本，无 `noticeIndex`（不制造误导性替换通知）。
+  - 非空→非空（切到 `chatlaw-team`）：消息第 0 段为自定义 `EXPERT_PERSONA_REPLACEMENT`（含“ALL earlier expert:persona … including … initial system prompt / 包括初始系统提示中的那一段”），第 1 段为新团队人设 + 桥接，`noticeIndex=[0]`、`contentIndex=1`。
+  - 非空→撤销文本（清空）：消息第 0 段为自定义替换通知，第 1 段为 `EXPERT_PERSONA_REVOKED_TEXT`（非空中文撤销指令，明确包括初始系统提示中的人设并指示按 DeepSeek Harness 默认助手身份回答）。
+  - 内容未变时 `messages=[]`；清空后再选带自定义通知；registration retirement 输出 `EXPERT_PERSONA_RETIREMENT`（同样包含初始人设撤销）。
+- 隔离 e2e：临时 `DSH_HOME`（`.../Temp/wbe-clearbug-home-61642`）、空闲端口 `58083`、不触碰 `C:\dsh\home` 与运行中的 dsh。`dsh plugin --profile web add <本地仓库>` 成功；`dsh web --no-open --port 58083 --host 127.0.0.1` 启动无报错，日志 `catalog: 1 expert(s), 2 team(s)`、`startup restore`；boot 数据含 `@me9rez/dsh-workbuddy-experts` 与 bundle URL；经认证后 `POST /select` 依次选 `product-pm-expert`（29780 字符）、切 `chatlaw-team`（7284 字符、5 成员）、清空：`state.json` 先写入裸 id 与 `team:chatlaw-team` 后移除该会话条目，日志记录 `clear session "e2e-clear-session": persona revoked; next assembly reflects it` 与 `skills: catalog invalidated`。测后已停止服务、删除临时 `DSH_HOME`、检查脚本与 admission 临时目录。
 
 ### 0.5.1 — 技能预览与成员人设预览（dsh 0.4.1-alpha.1 web 实测）
 
@@ -62,5 +72,5 @@
 ## 未覆盖项
 
 - 未在真实浏览器内点击验证下拉渲染/切换、本地专家页面及技能/成员预览弹窗的交互（仅验证 bundle 注入、页面源码与全部 HTTP 路由）。
-- 未跑真实模型调用验证主理人按桥接段调度 subagent 的行为。
+- 未跑真实模型调用验证主理人按桥接段调度 subagent 的行为；0.5.2 的三态通知/撤销文本已通过真实 DSH admission 模块验证，但未在真实模型会话中复测清空后模型回答是否完全不再沿用旧专家。
 - 历史版本（< 0.5.0）的实测记录已随版本更迭归档，不再复测旧版本。

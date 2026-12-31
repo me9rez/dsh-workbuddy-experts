@@ -35,7 +35,10 @@ import {
   defaultStateFile, defaultLogFile, ensureParentDir, migrateLegacyState, LEGACY_STATE_FILE,
   type Selection,
 } from './state.ts'
-import type { PersonaDisposer } from './persona.ts'
+import {
+  createExpertPersonaSection, EXPERT_PERSONA_REVOKED_TEXT,
+  type PersonaDisposer,
+} from './persona.ts'
 import { createExpertSkillProvider, sessionIdOf } from './expert-provider.ts'
 
 /** Plugin identity / entry points. */
@@ -209,15 +212,17 @@ export function apply(ctx: Context, config: Config): void {
   // register ONE global persona section whose text resolves the CURRENT agent's
   // session → here map. This makes the system prompt follow an expert/team switch
   // on the very next step with no per-agent re-registration.
+  // Cleared sessions keep an explicit revocation text (not '') plus the custom
+  // replacement/retirement notices so models do not treat the old persona in
+  // the initial system message as the base identity.
   const personaTextBySession = new Map<string, string>()
-  const disposePersonaSection = ctx.systemPrompt.section({
-    name: 'expert:persona',
+  const disposePersonaSection = ctx.systemPrompt.section(createExpertPersonaSection(
     order,
-    text: (assemblyContext) => {
+    (assemblyContext) => {
       const agentId = (assemblyContext as { agent?: { id?: unknown } } | undefined)?.agent?.id
       return typeof agentId === 'string' ? (personaTextBySession.get(agentId) ?? '') : ''
     },
-  })
+  ))
 
   // ONE scope-gated skill provider in the GLOBAL layer. `agent.ctx.skills`
   // throws ("not injected"), so we can't register per-agent scope layers; a
@@ -288,7 +293,8 @@ export function apply(ctx: Context, config: Config): void {
   async function select(sessionId: SessionId, selection: Selection | null): Promise<{ ok: boolean; applied: boolean; error?: string }> {
     if (selection === null) {
       await store.setSelection(sessionId, null)
-      personaTextBySession.delete(String(sessionId))
+      personaTextBySession.set(String(sessionId), EXPERT_PERSONA_REVOKED_TEXT)
+      log(`clear session "${String(sessionId)}": persona revoked; next assembly reflects it`)
       await refreshExpertSkills()
       return { ok: true, applied: false }
     }

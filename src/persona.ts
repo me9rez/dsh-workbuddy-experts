@@ -24,6 +24,47 @@ export const PERSONA_SECTION = 'deployment:persona-prefix'
 /** Prompt order of the persona slot (the first section a model reads). */
 export const PERSONA_ORDER = 0
 
+/** Global prompt section name for the selected expert/team persona. */
+export const EXPERT_PERSONA_SECTION = 'expert:persona'
+
+/**
+ * Custom replacement notice for every change of `expert:persona`. DSH keeps
+ * earlier system messages verbatim and only appends a delta notice; the
+ * default notice ("The earlier instructions from expert:persona ...") made
+ * models treat the initial persona text as the base identity, so spell out
+ * that ALL earlier expert:persona text (including the initial system message)
+ * is replaced/revoked.
+ */
+export const EXPERT_PERSONA_REPLACEMENT =
+  'ALL earlier expert:persona expert/team persona and team-bridge instructions are replaced or revoked, including the expert/team persona injected in the initial system prompt (not only the most recent section). 此前所有 expert:persona 专家/专家团人设与团队桥接内容（包括初始系统提示中的那一段）均被取代或撤销，不再适用。'
+
+/** Section text after a session's expert/team selection is cleared. */
+export const EXPERT_PERSONA_REVOKED_TEXT =
+  '当前未选择任何专家或专家团。先前由 expert:persona 注入的所有专家/专家团人设与团队桥接内容（包括初始系统提示中的那一段）均已撤销，不再适用。请按 DeepSeek Harness 默认助手身份回答，不要沿用或扮演任何先前专家/团队成员。'
+
+/** Retirement notice when the plugin unloads after persona admission. */
+export const EXPERT_PERSONA_RETIREMENT =
+  'workbuddy-experts was unloaded: ALL earlier expert:persona expert/team persona and team-bridge instructions are revoked, including the persona injected in the initial system prompt. 先前由 expert:persona 注入的全部专家/专家团人设与团队桥接内容（包括初始系统提示中的那一段）均已撤销，请按 DeepSeek Harness 默认助手身份回答，不要沿用或扮演任何先前专家/团队成员。'
+
+export interface ExpertPersonaSection {
+  readonly name: string
+  readonly order: number
+  readonly text: (context: unknown) => string
+  readonly replacement: string
+  readonly retirement: string
+}
+
+/** Build the `expert:persona` section definition with explicit transition notices. */
+export function createExpertPersonaSection(order: number, text: (context: unknown) => string): ExpertPersonaSection {
+  return {
+    name: EXPERT_PERSONA_SECTION,
+    order,
+    text,
+    replacement: EXPERT_PERSONA_REPLACEMENT,
+    retirement: EXPERT_PERSONA_RETIREMENT,
+  }
+}
+
 export type PersonaDisposer = () => void
 
 /**

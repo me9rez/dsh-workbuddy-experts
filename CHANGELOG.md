@@ -2,6 +2,14 @@
 
 按版本倒序记录兼容关系与更新要点。
 
+## 0.5.2 — 清空/切换专家后的明确人设撤销通知
+
+- 修复先选专家、再切专家团、最后切回「无（不使用专家）」后模型仍沿用最初专家人设的问题：DSH 会保留历史 system/message 原文，默认通知 `The earlier instructions from expert:persona no longer apply.` 不足以让模型意识到初始系统消息里的大段人设也已被撤销。
+- `expert:persona` 全局 section 注册改用自定义 `replacement` 通知（中英双语）：明确说明所有先前的 `expert:persona` 专家/专家团人设与团队桥接内容——包括初始系统提示中的那一段，而非仅最近一段——均被取代或撤销；同时提供 `retirement` 通知用于插件卸载/HMR 场景。
+- 清空选择时不再只返回空字符串：section 文本改为明确的撤销指令（`EXPERT_PERSONA_REVOKED_TEXT`），指明此前注入的所有专家/专家团人设与团队桥接内容（含初始系统提示中的那一段）均已撤销，并要求按 DeepSeek Harness 默认助手身份回答；`maxPersonaBytes` 只截专家/主理人人设正文，不截通知或撤销文本。
+- 兼容 DSH admission 的全部动态转换：空文本→非空（首次选择不带替换通知）、非空→非空（切换专家/团队带自定义替换通知）、非空→撤销文本（清空带自定义通知与撤销指令）；切换/清空下一步生效、团队桥接、技能隔离、按会话持久化均保持不变。
+- `scripts/verify.mjs` 新增 1 组离线回归用例（共 20 项），按 DSH `assembleSystemAdmission` 语义断言三态通知/文本、未变时不重复发送与 retirement 通知。
+
 ## 0.5.1 — 技能与成员人设预览
 
 - 新增只读技能预览路由：`GET /market/skill?plugin=&skill=` 返回技能 id/name、description、所属专家 plugin、SKILL.md 正文 `content` 与附件列表（技能目录内除 SKILL.md 外的相对路径与大小，按路径排序，最多 100 个，超出标记 `attachmentsTruncated`）；`GET /market/skill-file?plugin=&skill=&path=` 预览技能内单个文本文件（仅允许技能目录内相对路径、文本后缀白名单、256KB 上限、二进制拒绝）。

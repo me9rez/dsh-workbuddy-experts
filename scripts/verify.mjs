@@ -26,6 +26,10 @@ import {
 } from '../src/state.ts'
 import { sessionIdOf } from '../src/expert-provider.ts'
 import {
+  createExpertPersonaSection, EXPERT_PERSONA_SECTION, EXPERT_PERSONA_REPLACEMENT,
+  EXPERT_PERSONA_REVOKED_TEXT, EXPERT_PERSONA_RETIREMENT,
+} from '../src/persona.ts'
+import {
   MARKET_AVATAR_PATH, projectCatalog, toListItem, filterMarketEntries,
   resolveAvatarPath, listSkills, readMarketSkill, readMarketSkillFile, readMarketMember,
   MarketError, MAX_SKILL_ATTACHMENTS, MAX_SKILL_FILE_BYTES, MAX_PERSONA_PREVIEW_BYTES,
@@ -659,6 +663,95 @@ await check('market: readMarketMember reads team/expert personas and rejects unk
   if (symlinkFlags.persona) {
     await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'symlink-pkg'), 400, 'symlink persona escape')
   }
+})
+
+// ── expert persona section transition notices ─────────────────────────────
+await check('persona: clear/switch notices explicitly revoke initial expert:persona and revocation text is never empty', () => {
+  assert.equal(EXPERT_PERSONA_SECTION, 'expert:persona')
+  for (const notice of [EXPERT_PERSONA_REPLACEMENT, EXPERT_PERSONA_RETIREMENT]) {
+    assert.ok(notice.length > 0)
+    assert.ok(notice.includes('expert:persona'), 'notice names the section')
+    assert.ok(notice.includes('initial') && notice.includes('初始'), 'notice points at the initial system prompt persona')
+  }
+  for (const phrase of ['撤销', '初始系统提示', 'expert:persona', 'DeepSeek Harness', '不要沿用']) {
+    assert.ok(EXPERT_PERSONA_REVOKED_TEXT.includes(phrase), `revocation text includes ${phrase}`)
+  }
+
+  let sessionText = ''
+  const def = createExpertPersonaSection(0, () => sessionText)
+  assert.equal(def.name, EXPERT_PERSONA_SECTION)
+  assert.equal(def.replacement, EXPERT_PERSONA_REPLACEMENT)
+  assert.equal(def.retirement, EXPERT_PERSONA_RETIREMENT)
+  // Static notice is intentionally not maxPersonaBytes-truncated; nor is the revocation text.
+  const maxBytes = 5
+  assert.ok(def.replacement.length > maxBytes && EXPERT_PERSONA_REVOKED_TEXT.length > maxBytes)
+
+  // Mirror DSH system-prompt's assembleSystemAdmission for this single active section.
+  const render = (text) => ({
+    kind: 'active', name: def.name, order: def.order,
+    text: text.trim(), replacement: def.replacement.trim(), complete: false,
+  })
+  const admit = (committed, rendered) => {
+    const previous = committed.find((section) => section.name === rendered.name)
+    if (previous === undefined) {
+      if (rendered.text.length === 0) return { committed, message: null }
+      return {
+        committed: [...committed, { name: rendered.name, order: rendered.order, text: rendered.text }],
+        message: { content: [rendered.text], sections: [{ name: rendered.name, state: 'active', contentIndex: 0 }] },
+      }
+    }
+    if (previous.text === rendered.text && previous.order === rendered.order) return { committed, message: null }
+    const notice = rendered.replacement.length > 0
+      ? rendered.replacement
+      : (rendered.text.length === 0 ? `The earlier instructions from ${rendered.name} no longer apply.` : `The following replaces the earlier instructions from ${rendered.name}.`)
+    return {
+      committed: [...committed.filter((section) => section.name !== rendered.name), { name: rendered.name, order: rendered.order, text: rendered.text }],
+      message: { content: [notice, rendered.text], sections: [{ name: rendered.name, state: 'active', contentIndex: 1, noticeIndex: [0] }] },
+    }
+  }
+
+  let committed = []
+  // Fresh session: empty text is not admitted as a section at all.
+  assert.equal(def.text({}).trim(), '')
+  const fresh = admit(committed, render(def.text({})))
+  assert.equal(fresh.message, null)
+  committed = fresh.committed
+
+  // 空文本→非空: first expert selection is admitted without a misleading replacement notice.
+  sessionText = '# 产品经理专家\n司南人设正文'
+  const first = admit(committed, render(def.text({})))
+  assert.deepEqual(first.message.content, [sessionText])
+  assert.equal(first.message.sections[0].noticeIndex, undefined)
+  committed = first.committed
+
+  // Unchanged assembly emits nothing.
+  assert.equal(admit(committed, render(def.text({}))).message, null)
+
+  // 非空→非空: switching expert/team prepends a notice covering ALL earlier persona, including the initial one.
+  sessionText = '# 林律师\n中文法律咨询团主理人人设'
+  const switched = admit(committed, render(def.text({})))
+  assert.equal(switched.message.content[0], EXPERT_PERSONA_REPLACEMENT)
+  assert.equal(switched.message.content[1], sessionText)
+  assert.deepEqual(switched.message.sections[0].noticeIndex, [0])
+  assert.equal(switched.message.sections[0].contentIndex, 1)
+  assert.ok(!switched.message.content[0].includes('The earlier instructions from expert:persona no longer apply.'))
+  committed = switched.committed
+
+  // 非空→撤销文本: clearing emits the custom notice plus the explicit revocation instruction (not empty).
+  sessionText = EXPERT_PERSONA_REVOKED_TEXT
+  const cleared = admit(committed, render(def.text({})))
+  assert.equal(cleared.message.content[0], EXPERT_PERSONA_REPLACEMENT)
+  assert.equal(cleared.message.content[1], EXPERT_PERSONA_REVOKED_TEXT)
+  assert.ok(cleared.message.content[1].length > 0, 'clear text is an explicit revocation, not empty')
+  assert.ok(cleared.message.content[0].includes('initial') && cleared.message.content[0].includes('初始'))
+  committed = cleared.committed
+
+  // Repeated clear stays quiet; selecting again after clear still carries the custom notice.
+  assert.equal(admit(committed, render(def.text({}))).message, null)
+  sessionText = '# 新专家'
+  const again = admit(committed, render(def.text({})))
+  assert.equal(again.message.content[0], EXPERT_PERSONA_REPLACEMENT)
+  assert.equal(again.message.content[1], '# 新专家')
 })
 
 // ── DSH home defaults & legacy migration ──────────────────────────────────
