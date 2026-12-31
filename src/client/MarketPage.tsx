@@ -1,24 +1,23 @@
 /**
- * Expert market panel: browses the WorkBuddy public expert catalog served by
- * the host (`/plugins/dsh-workbuddy-experts/market/*`), shows detail with team
- * members, and installs/uninstalls packages into the DSH-home market dir.
- * Installed entries join the regular /catalog and the composer picker.
+ * Local expert library panel: read-only view of the WorkBuddy experts and
+ * teams already downloaded under the local `root` (projected by the host from
+ * the catalog scan via `/plugins/dsh-workbuddy-experts/market/*`). No network,
+ * no install/uninstall/refresh.
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  fetchMarketCatalog, fetchMarketDetail, installMarketExpert, refreshMarket, uninstallMarketExpert,
-  type MarketCategory, type MarketDetailResult, type MarketListItem,
+  fetchMarketCatalog, fetchMarketDetail,
+  type MarketDetailResult, type MarketListItem,
 } from './service.ts'
 import css from './MarketPage.module.css'
 
-type KindFilter = 'all' | 'agent' | 'team' | 'installed'
+type KindFilter = 'all' | 'agent' | 'team'
 
 const KIND_FILTERS: ReadonlyArray<{ id: KindFilter; label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'agent', label: '专家' },
   { id: 'team', label: '专家团' },
-  { id: 'installed', label: '已安装' },
 ]
 
 function errorText(cause: unknown): string {
@@ -53,21 +52,15 @@ function KindBadge({ kind }: { kind: 'agent' | 'team' }): ReactNode {
 
 export function MarketPage(): ReactNode {
   const [entries, setEntries] = useState<MarketListItem[]>([])
-  const [categories, setCategories] = useState<MarketCategory[]>([])
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState<string | null>(null)
-  const [warning, setWarning] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
-  const [categoryFilter, setCategoryFilter] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<MarketDetailResult | null>(null)
   const [detailStatus, setDetailStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [detailError, setDetailError] = useState<string | null>(null)
   const [detailToken, setDetailToken] = useState(0)
-  const [busy, setBusy] = useState<'install' | 'uninstall' | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   const loadCatalog = useCallback(async (): Promise<MarketListItem[]> => {
     setStatus('loading')
@@ -76,8 +69,6 @@ export function MarketPage(): ReactNode {
       const result = await fetchMarketCatalog()
       const list = result.entries ?? []
       setEntries(list)
-      setCategories(result.categories ?? [])
-      setWarning(result.warning ?? null)
       setStatus('ready')
       setSelectedId((previous) => previous !== null && list.some((entry) => entry.id === previous)
         ? previous
@@ -122,96 +113,26 @@ export function MarketPage(): ReactNode {
     return entries.filter((entry) => {
       if (kindFilter === 'agent' && entry.kind !== 'agent') return false
       if (kindFilter === 'team' && entry.kind !== 'team') return false
-      if (kindFilter === 'installed' && entry.installed !== true) return false
-      if (categoryFilter.length > 0 && entry.categoryId !== categoryFilter) return false
       if (q.length > 0) {
-        const haystack = [entry.id, entry.name, entry.profession, entry.description, ...(entry.tags ?? [])]
+        const haystack = [entry.id, entry.name, entry.profession, entry.description, entry.categoryName, ...(entry.tags ?? [])]
           .join('\n')
           .toLowerCase()
         if (!haystack.includes(q)) return false
       }
       return true
     })
-  }, [entries, query, kindFilter, categoryFilter])
-
-  const reloadAll = useCallback(async () => {
-    await loadCatalog()
-    setDetailToken((token) => token + 1)
-  }, [loadCatalog])
-
-  const handleRefresh = useCallback(async () => {
-    setRefreshing(true)
-    setNotice(null)
-    try {
-      const result = await refreshMarket()
-      await reloadAll()
-      setWarning(result.warning ?? null)
-      const text = result.source === 'network'
-        ? `目录已更新（共 ${result.total} 个专家/专家团）`
-        : result.source === 'not-modified'
-          ? `目录无变化（共 ${result.total} 个专家/专家团）`
-          : `目录刷新失败，已使用本地缓存（共 ${result.total} 个专家/专家团）`
-      setNotice({ kind: 'ok', text })
-    } catch (cause) {
-      setNotice({ kind: 'error', text: `刷新失败：${errorText(cause)}` })
-    } finally {
-      setRefreshing(false)
-    }
-  }, [reloadAll])
-
-  const handleInstall = useCallback(async () => {
-    if (selectedId === null) return
-    setBusy('install')
-    setNotice(null)
-    try {
-      const result = await installMarketExpert(selectedId)
-      const hint = result.warnings.length > 0 ? `（${result.warnings.length} 条提示）` : ''
-      setNotice({ kind: 'ok', text: `已安装「${result.name}」，可在输入框「专家」选择器中选择使用${hint}` })
-      await reloadAll()
-    } catch (cause) {
-      setNotice({ kind: 'error', text: `安装失败：${errorText(cause)}` })
-    } finally {
-      setBusy(null)
-    }
-  }, [selectedId, reloadAll])
-
-  const handleUninstall = useCallback(async () => {
-    if (selectedId === null) return
-    setBusy('uninstall')
-    setNotice(null)
-    try {
-      const result = await uninstallMarketExpert(selectedId)
-      setNotice({ kind: 'ok', text: `已卸载「${result.plugin}」` })
-      await reloadAll()
-    } catch (cause) {
-      setNotice({ kind: 'error', text: `卸载失败：${errorText(cause)}` })
-    } finally {
-      setBusy(null)
-    }
-  }, [selectedId, reloadAll])
+  }, [entries, query, kindFilter])
 
   const entry = detail?.entry ?? null
-  const installing = busy === 'install'
-  const uninstalling = busy === 'uninstall'
 
   return (
     <div className={css.page}>
       <header className={css.header}>
         <div>
-          <h1 className={css.title}>专家市场</h1>
-          <p className={css.subtitle}>从 WorkBuddy 公开专家市场下载专家与专家团；安装后即可在输入框「专家」选择器中使用。</p>
+          <h1 className={css.title}>本地专家</h1>
+          <p className={css.subtitle}>展示本机 WorkBuddy 已下载的专家与专家团；在 WorkBuddy 中下载/安装后，即可在输入框「专家」选择器中使用。</p>
         </div>
-        <button type="button" className={css.headerButton} onClick={() => { void handleRefresh() }} disabled={refreshing}>
-          {refreshing ? '刷新中…' : '刷新目录'}
-        </button>
       </header>
-
-      {notice !== null && (
-        <div className={notice.kind === 'ok' ? css.notice + ' ' + css.noticeOk : css.notice + ' ' + css.noticeError} role="status">
-          {notice.text}
-        </div>
-      )}
-      {warning !== null && notice === null && <div className={css.notice + ' ' + css.noticeWarn}>{warning}</div>}
 
       <div className={css.body}>
         <aside className={css.filters} aria-label="筛选">
@@ -240,36 +161,28 @@ export function MarketPage(): ReactNode {
               ))}
             </div>
           </div>
-          <div className={css.filterGroup}>
-            <label className={css.filterTitle} htmlFor="wbe-market-category">分类</label>
-            <select
-              id="wbe-market-category"
-              className={css.select}
-              value={categoryFilter}
-              onChange={(event) => { setCategoryFilter(event.target.value) }}
-            >
-              <option value="">全部分类</option>
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>{category.name}</option>
-              ))}
-            </select>
-          </div>
           <div className={css.count}>{status === 'ready' ? `共 ${filtered.length} / ${entries.length} 个` : ''}</div>
         </aside>
 
         <section className={css.listPane} aria-label="专家列表">
-          {status === 'loading' && <div className={css.state}>加载专家市场目录…</div>}
+          {status === 'loading' && <div className={css.state}>加载本地专家…</div>}
           {status === 'error' && (
             <div className={css.state}>
               <div>加载失败：{error ?? '未知错误'}</div>
               <button type="button" className={css.retryButton} onClick={() => { void loadCatalog() }}>重试</button>
             </div>
           )}
-          {status === 'ready' && filtered.length === 0 && <div className={css.state}>没有符合条件的专家或专家团</div>}
+          {status === 'ready' && entries.length === 0 && (
+            <div className={css.state}>未发现本地 WorkBuddy 专家，请先在 WorkBuddy 中下载/安装专家</div>
+          )}
+          {status === 'ready' && entries.length > 0 && filtered.length === 0 && <div className={css.state}>没有符合条件的专家或专家团</div>}
           {status === 'ready' && filtered.length > 0 && (
-            <div className={css.list} role="listbox" aria-label="专家市场列表">
+            <div className={css.list} role="listbox" aria-label="本地专家列表">
               {filtered.map((item) => {
                 const selected = item.id === selectedId
+                const meta: string[] = []
+                if (item.kind === 'team') meta.push(`成员 ${item.memberCount} 人`)
+                meta.push(`技能 ${item.skillCount} 个`)
                 return (
                   <button
                     key={item.id}
@@ -277,17 +190,17 @@ export function MarketPage(): ReactNode {
                     role="option"
                     aria-selected={selected}
                     className={selected ? css.row + ' ' + css.rowSelected : css.row}
-                    onClick={() => { setSelectedId(item.id); setNotice(null) }}
+                    onClick={() => { setSelectedId(item.id) }}
                   >
                     <Avatar src={item.avatar} name={item.name} />
                     <span className={css.rowCopy}>
                       <span className={css.rowTitle}>
                         <span className={css.rowName}>{item.name}</span>
                         <KindBadge kind={item.kind} />
-                        {item.installed === true && <span className={css.badge + ' ' + css.badgeInstalled}>已安装</span>}
                       </span>
                       {item.profession.length > 0 && <span className={css.rowProfession}>{item.profession}</span>}
                       {item.description.length > 0 && <span className={css.rowDesc}>{item.description}</span>}
+                      <span className={css.rowMeta}>{meta.join(' · ')}</span>
                     </span>
                   </button>
                 )
@@ -318,6 +231,7 @@ export function MarketPage(): ReactNode {
                   <div className={css.detailMeta}>
                     {entry.categoryName.length > 0 && <span>{entry.categoryName}</span>}
                     {entry.kind === 'team' && <span>成员 {entry.memberCount} 人{entry.leadName ? ` · 主理人 ${entry.leadName}` : ''}</span>}
+                    <span>技能 {entry.skillCount} 个</span>
                   </div>
                 </div>
               </div>
@@ -353,37 +267,27 @@ export function MarketPage(): ReactNode {
                 </div>
               )}
 
-              <div className={css.actionBar}>
-                {entry.installed === true
-                  ? (
-                    <>
-                      <span className={css.installedHint}>已安装 · 可在输入框「专家」选择器中选择使用</span>
-                      <button
-                        type="button"
-                        className={css.dangerButton}
-                        disabled={busy !== null || refreshing}
-                        onClick={() => { void handleUninstall() }}
-                      >
-                        {uninstalling ? '卸载中…' : '卸载'}
-                      </button>
-                    </>
-                  )
+              <div className={css.section}>
+                <h3 className={css.sectionTitle}>技能（{entry.skills.length} 个）</h3>
+                {entry.skills.length === 0
+                  ? <p className={css.description}>该条目未附带技能</p>
                   : (
-                    <button
-                      type="button"
-                      className={css.primaryButton}
-                      disabled={busy !== null || refreshing}
-                      onClick={() => { void handleInstall() }}
-                    >
-                      {installing ? '安装中…' : '安装'}
-                    </button>
+                    <ul className={css.members}>
+                      {entry.skills.map((skill) => (
+                        <li key={skill.name} className={css.member}>
+                          <span className={css.memberCopy}>
+                            <span className={css.memberName}>{skill.name}</span>
+                            {skill.description.length > 0 && <span className={css.memberProfession}>{skill.description}</span>}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   )}
               </div>
-              {detail?.installRecord !== null && detail?.installRecord !== undefined && detail.installRecord.warnings.length > 0 && (
-                <div className={css.installWarnings}>
-                  {detail.installRecord.warnings.map((line) => <div key={line}>{line}</div>)}
-                </div>
-              )}
+
+              <div className={css.section}>
+                <p className={css.description}>可在输入框「专家」选择器中选择使用；如需更新或移除，请在 WorkBuddy 中操作。</p>
+              </div>
             </div>
           )}
         </section>

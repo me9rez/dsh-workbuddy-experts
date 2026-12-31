@@ -4,6 +4,7 @@
  * Imports the pure Node modules directly from TypeScript source (Node 26
  * strips types) so no dsh runtime, build, or network is needed:
  *   - catalog scanning (agent-only filter, persona read, path normalization)
+ *   - local market projection (read-only, from the scanned local root)
  *   - selection persistence (file round-trip)
  *
  * Run: `node scripts/verify.mjs`
@@ -25,10 +26,10 @@ import {
 } from '../src/state.ts'
 import { sessionIdOf } from '../src/expert-provider.ts'
 import {
-  mapCenterCatalog, fetchExpertCatalog, readCachedCatalog, installExpert, uninstallExpert,
-  readInstalledRecords, loadInstalledCatalog, packageRelPath, validatePluginName,
-  defaultMarketDir, filterMarketEntries, MarketError,
+  MARKET_AVATAR_PATH, projectCatalog, toListItem, filterMarketEntries,
+  resolveAvatarPath, listSkills,
 } from '../src/market.ts'
+import * as marketModule from '../src/market.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'dsh-workbuddy-experts-'))
 let passed = 0
@@ -293,247 +294,152 @@ await check('catalog: neutralizes double-brace groups (strict interpolation safe
   assert.ok(!out.includes('{{'))
 })
 
-// ── expert market ──────────────────────────────────────────────────────────
-const MARKET_BASE = 'http://fake.test/workbuddy/expert-marketplace'
-const MARKET_URL = `${MARKET_BASE}/expert_center.json`
-const marketFixture = {
-  version: '1.0.0',
-  categories: [
-    { id: '02-Engineering', name: { zh: '技术工程', en: 'Engineering' }, description: { zh: '工程类' } },
-    { id: '06-ContentCreative', name: { zh: '内容创作', en: 'Content' }, description: { zh: '内容类' } },
-  ],
-  experts: [
-    {
-      id: 'AlphaExpert', plugin: 'alpha-expert', expertType: 'agent', agentName: 'alpha',
-      displayName: { zh: '阿尔法', en: 'Alpha' }, profession: { zh: '工程师', en: 'Engineer' },
-      description: { zh: '负责工程设计', en: 'Does engineering' },
-      tags: [{ zh: '工程', en: 'Engineering' }, { zh: '测试', en: 'Test' }],
-      categoryId: '02-Engineering', avatar: '/avatars/Alpha.png',
-      promptFile: '/plugins/alpha-expert/agents/alpha.md',
-      defaultInitPrompt: { zh: '开始工程' }, quickPrompts: [{ zh: '帮我设计' }],
-    },
-    {
-      id: 'BetaTeam', plugin: 'beta-team', expertType: 'team', agentName: 'beta-lead',
-      displayName: { zh: '贝塔团', en: 'Beta Team' }, profession: { zh: '协作团队' },
-      description: { zh: '团队描述' }, tags: [{ zh: '协作' }],
-      categoryId: '02-Engineering', avatar: '/avatars/Beta.png',
-      promptFile: '/plugins/beta-team/agents/beta-lead.md',
+// ── local expert library projection ────────────────────────────────────────
+const marketRoot = join(root, 'local-market-root')
+
+async function writeLocalMarketFixture() {
+  const expertDir = join(marketRoot, 'local-expert')
+  const teamDir = join(marketRoot, 'local-team')
+  await mkdir(join(expertDir, '.codebuddy-plugin'), { recursive: true })
+  await mkdir(join(expertDir, 'agents'), { recursive: true })
+  await mkdir(join(expertDir, 'assets'), { recursive: true })
+  await mkdir(join(expertDir, 'skills', 'local-skill'), { recursive: true })
+  await mkdir(join(teamDir, '.codebuddy-plugin'), { recursive: true })
+  await mkdir(join(teamDir, 'agents'), { recursive: true })
+  await mkdir(join(teamDir, 'avatars'), { recursive: true })
+  await mkdir(join(teamDir, 'skills', 'declared-skill'), { recursive: true })
+  await mkdir(join(teamDir, 'skills', 'container-skill'), { recursive: true })
+  await Promise.all([
+    writeFile(join(expertDir, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'local-expert',
+      expertType: 'agent',
+      displayName: { zh: '本地专家', en: 'Local Expert' },
+      profession: { zh: '产品经理' },
+      displayDescription: { zh: '本地专家描述' },
+      tags: [{ zh: '需求' }, { en: 'PRD' }],
+      categoryId: '01-ProductDesign',
+      avatar: 'assets/avatar.png',
+      agents: ['./agents/main.md'],
+    })),
+    writeFile(join(expertDir, 'agents', 'main.md'), '你是本地专家\n'),
+    writeFile(join(expertDir, 'skills', 'local-skill', 'SKILL.md'), '---\nname: local-skill\ndescription: 本地技能描述\n---\nbody\n'),
+    writeFile(join(expertDir, 'assets', 'avatar.png'), 'png'),
+    writeFile(join(teamDir, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'local-team',
+      expertType: 'team',
+      agentName: 'local-lead',
+      displayName: { zh: '本地专家团' },
+      profession: { zh: '团队职责' },
+      displayDescription: { zh: '团队描述' },
+      tags: [{ zh: '协作' }],
+      categoryId: '11-SecurityCompliance',
+      avatar: 'avatars/team.png',
+      agents: ['./agents/local-lead.md', './agents/local-member.md'],
+      skills: ['./skills/declared-skill'],
+      teamInfo: { leadAgent: 'local-lead', memberAgents: ['local-member'] },
       members: [
-        { id: 'beta-lead', displayName: { zh: '团长' }, profession: { zh: '主理人' }, role: 'lead', promptFile: '/plugins/beta-team/agents/beta-lead.md', avatar: '/avatars/lead.png' },
-        { id: 'beta-dev', displayName: { zh: '开发' }, profession: { zh: '开发工程师' }, role: 'member', promptFile: '/plugins/beta-team/agents/beta-dev.md' },
+        { id: 'local-lead', name: { zh: '团长' }, profession: { zh: '主理人' }, role: 'lead', avatar: 'avatars/lead.png' },
+        { id: 'local-member', name: { zh: '成员甲' }, profession: { zh: '分析师' }, role: 'member', avatar: 'avatars/member.png' },
       ],
-    },
-    {
-      id: 'MissingPersona', plugin: 'missing-persona', expertType: 'agent', agentName: 'ghost',
-      displayName: { zh: '幽灵' }, promptFile: '/plugins/missing-persona/agents/ghost.md',
-    },
-    {
-      id: 'WeirdPlugin', plugin: '../evil', expertType: 'agent', agentName: 'evil',
-      displayName: { zh: '坏插件' }, promptFile: '/plugins/../evil/agents/evil.md',
-    },
-    {
-      id: 'NoPrompt', plugin: 'vocab', expertType: 'agent', agentName: 'vocab-coach',
-      displayName: { zh: '词汇' }, profession: { zh: '词汇教练' }, categoryId: '06-ContentCreative',
-    },
-  ],
+    })),
+    writeFile(join(teamDir, 'agents', 'local-lead.md'), '你是团长\n'),
+    writeFile(join(teamDir, 'agents', 'local-member.md'), '你是成员甲\n'),
+    writeFile(join(teamDir, 'skills', 'declared-skill', 'SKILL.md'), '---\nname: declared-skill\ndescription: 声明技能\n---\nbody\n'),
+    writeFile(join(teamDir, 'skills', 'container-skill', 'SKILL.md'), '---\nname: container-skill\ndescription: 容器技能\n---\nbody\n'),
+    writeFile(join(teamDir, 'avatars', 'team.png'), 'png'),
+    writeFile(join(teamDir, 'avatars', 'lead.png'), 'png'),
+    writeFile(join(teamDir, 'avatars', 'member.png'), 'png'),
+  ])
 }
 
-function jsonResponse(body, init = {}) {
-  const headers = { 'content-type': 'application/json', ...(init.headers ?? {}) }
-  return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: init.status ?? 200, headers })
-}
+await check('market: projects local experts/teams from the scanned root (tags, category, members, skills, avatars)', async () => {
+  await writeLocalMarketFixture()
+  const entries = await loadCatalog(marketRoot)
+  assert.equal(entries.length, 2)
+  const projected = await projectCatalog(entries)
+  assert.equal(projected.length, 2)
 
-function routeFetch(routes) {
-  return async (url) => {
-    const path = new URL(url).pathname
-    const handler = routes[path]
-    if (handler === undefined) return new Response('not found', { status: 404 })
-    return handler(url)
+  const expert = projected.find((e) => e.id === 'local-expert')
+  assert.ok(expert !== undefined)
+  assert.equal(expert.kind, 'agent')
+  assert.equal(expert.name, '本地专家')
+  assert.equal(expert.profession, '产品经理')
+  assert.equal(expert.description, '本地专家描述')
+  assert.deepEqual(expert.tags, ['需求', 'PRD'])
+  assert.equal(expert.categoryId, '01-ProductDesign')
+  assert.equal(expert.categoryName, 'ProductDesign')
+  assert.equal(expert.memberCount, 0)
+  assert.equal(expert.leadName, null)
+  assert.equal(expert.skillCount, 1)
+  assert.deepEqual(expert.skills, [{ name: 'local-skill', description: '本地技能描述' }])
+  assert.ok(expert.avatar.startsWith(`${MARKET_AVATAR_PATH}?id=local-expert`))
+  assert.deepEqual(expert.members, [])
+
+  const team = projected.find((e) => e.id === 'local-team')
+  assert.ok(team !== undefined)
+  assert.equal(team.kind, 'team')
+  assert.equal(team.name, '本地专家团')
+  assert.equal(team.profession, '团队职责')
+  assert.equal(team.description, '团队描述')
+  assert.deepEqual(team.tags, ['协作'])
+  assert.equal(team.categoryId, '11-SecurityCompliance')
+  assert.equal(team.categoryName, 'SecurityCompliance')
+  assert.equal(team.memberCount, 1)
+  assert.equal(team.leadName, '团长')
+  assert.equal(team.members.length, 2)
+  assert.equal(team.members.find((m) => m.id === 'local-lead').role, 'lead')
+  assert.equal(team.members.find((m) => m.id === 'local-lead').profession, '主理人')
+  assert.ok(team.members.find((m) => m.id === 'local-member').avatar.includes('member=local-member'))
+  assert.deepEqual(team.skills.map((s) => s.name), ['container-skill', 'declared-skill'], 'container + declared skills deduped/sorted')
+  assert.equal(team.skillCount, 2)
+  assert.ok(team.avatar.startsWith(`${MARKET_AVATAR_PATH}?id=local-team`))
+
+  const listItem = toListItem(team)
+  assert.equal(listItem.skills, undefined)
+  assert.equal(listItem.members, undefined)
+  assert.equal(listItem.skillCount, 2)
+
+  // Avatar paths stay inside the package root.
+  assert.equal(resolveAvatarPath(entries, 'local-expert'), resolve(marketRoot, 'local-expert', 'assets', 'avatar.png'))
+  assert.equal(resolveAvatarPath(entries, 'local-team'), resolve(marketRoot, 'local-team', 'avatars', 'team.png'))
+  assert.equal(resolveAvatarPath(entries, 'local-team', 'local-lead'), resolve(marketRoot, 'local-team', 'avatars', 'lead.png'))
+  assert.equal(resolveAvatarPath(entries, 'local-team', 'missing-member'), null)
+  assert.equal(resolveAvatarPath(entries, 'no-such-entry'), null)
+  const escaped = {
+    kind: 'expert', id: 'escaped', name: 'x', profession: '', description: '', tags: [], categoryId: '',
+    packageRoot: join(marketRoot, 'local-expert'), personas: [], skillDirs: [],
+    avatar: join(root, 'outside-avatar.png'),
   }
-}
-
-await check('market: mapCenterCatalog projects display fields, team members and prompt fallback', () => {
-  const mapped = mapCenterCatalog(marketFixture, MARKET_BASE)
-  assert.equal(mapped.categories.length, 2)
-  assert.equal(mapped.entries.length, 5)
-  const alpha = mapped.entries.find((e) => e.id === 'AlphaExpert')
-  assert.ok(alpha !== undefined)
-  assert.equal(alpha.plugin, 'alpha-expert')
-  assert.equal(alpha.kind, 'agent')
-  assert.equal(alpha.name, '阿尔法')
-  assert.equal(alpha.profession, '工程师')
-  assert.equal(alpha.description, '负责工程设计')
-  assert.deepEqual(alpha.tags, ['工程', '测试'])
-  assert.equal(alpha.categoryName, '技术工程')
-  assert.equal(alpha.avatar, `${MARKET_BASE}/avatars/Alpha.png`)
-  assert.equal(alpha.memberCount, 0)
-  assert.equal(alpha.promptFile, '/plugins/alpha-expert/agents/alpha.md')
-
-  const beta = mapped.entries.find((e) => e.id === 'BetaTeam')
-  assert.ok(beta !== undefined)
-  assert.equal(beta.kind, 'team')
-  assert.equal(beta.members.length, 2)
-  assert.equal(beta.members.find((m) => m.id === 'beta-lead').role, 'lead')
-  assert.equal(beta.members.find((m) => m.id === 'beta-dev').role, 'member')
-  assert.equal(beta.memberCount, 1)
-  assert.equal(beta.leadName, '团长')
-  assert.equal(beta.members[0].avatar, `${MARKET_BASE}/avatars/lead.png`)
-
-  const noPrompt = mapped.entries.find((e) => e.id === 'NoPrompt')
-  assert.ok(noPrompt !== undefined)
-  assert.equal(noPrompt.promptFile, '/plugins/vocab/agents/vocab-coach.md')
-  assert.equal(noPrompt.categoryName, '内容创作')
-
-  // Filtering by q/kind/category/installed.
-  const decorated = mapped.entries.map((e) => ({ ...e, installed: e.id === 'AlphaExpert' }))
-  assert.deepEqual(filterMarketEntries(decorated, { q: '工程' }).map((e) => e.id).sort(), ['AlphaExpert'])
-  assert.deepEqual(filterMarketEntries(decorated, { q: '协作' }).map((e) => e.id), ['BetaTeam'])
-  assert.deepEqual(filterMarketEntries(decorated, { kind: 'team' }).map((e) => e.id), ['BetaTeam'])
-  assert.deepEqual(filterMarketEntries(decorated, { category: '06-ContentCreative' }).map((e) => e.id), ['NoPrompt'])
-  assert.deepEqual(filterMarketEntries(decorated, { installed: true }).map((e) => e.id), ['AlphaExpert'])
+  assert.equal(resolveAvatarPath([escaped], 'escaped'), null, 'avatar outside package root is rejected')
 })
 
-await check('market: defaultMarketDir uses DSH_HOME and never the user root', () => {
-  assert.equal(defaultMarketDir({ DSH_HOME: 'C:/temp/dsh-home-x' }), join('C:/temp/dsh-home-x', 'workbuddy-experts', 'market'))
-  assert.ok(defaultMarketDir({ DSH_HOME: '   ' }).endsWith(join('.dsh', 'workbuddy-experts', 'market')))
-  assert.ok(!defaultMarketDir({}).includes('.workbuddy'))
+await check('market: filterMarketEntries filters local entries by search text, kind and category', async () => {
+  const entries = await projectCatalog(await loadCatalog(marketRoot))
+  assert.deepEqual(filterMarketEntries(entries, { q: '需求' }).map((e) => e.id), ['local-expert'])
+  assert.deepEqual(filterMarketEntries(entries, { q: '本地专家团' }).map((e) => e.id), ['local-team'])
+  assert.deepEqual(filterMarketEntries(entries, { kind: 'team' }).map((e) => e.id), ['local-team'])
+  assert.deepEqual(filterMarketEntries(entries, { kind: 'agent' }).map((e) => e.id), ['local-expert'])
+  assert.deepEqual(filterMarketEntries(entries, { kind: 'expert' }).map((e) => e.id), ['local-expert'])
+  assert.deepEqual(filterMarketEntries(entries, { category: '01-ProductDesign' }).map((e) => e.id), ['local-expert'])
 })
 
-await check('market: ETag cache, 304 revalidation, disk fallback and 16MB cap', async () => {
-  const cacheDir = join(root, 'market-cache')
-  let mode = 'ok'
-  const seenIfNoneMatch = []
-  const seenUa = []
-  const fetchImpl = async (requestUrl, init = {}) => {
-    assert.equal(requestUrl, MARKET_URL)
-    const headers = new Headers(init.headers)
-    seenIfNoneMatch.push(headers.get('if-none-match'))
-    seenUa.push(headers.get('user-agent'))
-    if (mode === 'ok') return jsonResponse(marketFixture, { headers: { etag: '"v1"' } })
-    if (mode === '304') return new Response(null, { status: 304, headers: { etag: '"v1"' } })
-    if (mode === 'fail') throw new Error('offline')
-    if (mode === 'huge') return new Response('{}', { status: 200, headers: { 'content-length': String(16 * 1024 * 1024 + 1) } })
-    throw new Error(`unexpected mode ${mode}`)
-  }
-
-  const first = await fetchExpertCatalog({ cacheDir, url: MARKET_URL, fetchImpl })
-  assert.equal(first.source, 'network')
-  assert.equal(first.etag, '"v1"')
-  assert.equal(first.entries.length, 5)
-  assert.equal(seenIfNoneMatch[0], null)
-  assert.ok(seenUa[0].includes('dsh-workbuddy-experts'))
-  const disk = await readCachedCatalog(cacheDir, MARKET_URL)
-  assert.ok(disk !== null)
-  assert.equal(disk.source, 'cache')
-  assert.equal(disk.entries.find((e) => e.id === 'BetaTeam').memberCount, 1)
-
-  mode = '304'
-  const second = await fetchExpertCatalog({ cacheDir, url: MARKET_URL, fetchImpl })
-  assert.equal(seenIfNoneMatch[1], '"v1"')
-  assert.equal(second.source, 'not-modified')
-  assert.equal(second.entries.length, 5)
-
-  mode = 'fail'
-  const third = await fetchExpertCatalog({ cacheDir, url: MARKET_URL, fetchImpl })
-  assert.equal(third.source, 'cache')
-  assert.equal(third.entries.length, 5)
-  assert.ok(third.warning.includes('offline'))
-
-  const emptyCache = join(root, 'market-cache-empty')
-  await assert.rejects(fetchExpertCatalog({ cacheDir: emptyCache, url: MARKET_URL, fetchImpl }), /专家目录下载失败/)
-  mode = 'huge'
-  await assert.rejects(fetchExpertCatalog({ cacheDir: emptyCache, url: MARKET_URL, fetchImpl }), /超过上限/)
-  await assert.rejects(fetchExpertCatalog({ cacheDir: emptyCache, url: MARKET_URL, fetchImpl: routeFetch({}) }), /HTTP 404/)
+await check('market: listSkills scans skill dirs directly and returns empty for missing dirs', async () => {
+  const skills = await listSkills([
+    join(marketRoot, 'local-expert', 'skills'),
+    join(marketRoot, 'local-expert', 'skills', 'local-skill'),
+    join(marketRoot, 'no-such-dir'),
+  ])
+  assert.deepEqual(skills, [{ name: 'local-skill', description: '本地技能描述' }])
 })
 
-await check('market: install/uninstall agent + team, synthetic manifest, skills warning, atomic failure', async () => {
-  const marketDir = join(root, 'market-install')
-  const catalog = mapCenterCatalog(marketFixture, MARKET_BASE)
-  const routes = {
-    [`/workbuddy/expert-marketplace/plugins/alpha-expert/.codebuddy-plugin/plugin.json`]: () => new Response('missing', { status: 404 }),
-    [`/workbuddy/expert-marketplace/plugins/alpha-expert/agents/alpha.md`]: () => new Response('# Alpha persona\n你是阿尔法\n', { status: 200 }),
-    [`/workbuddy/expert-marketplace/plugins/beta-team/.codebuddy-plugin/plugin.json`]: () => jsonResponse({
-      name: 'beta-team', expertType: 'team', agentName: 'beta-lead',
-      displayName: { zh: '贝塔团' }, agents: ['./agents/beta-lead.md', './agents/beta-dev.md'],
-      skills: ['./skills/skill-a', './skills/missing'],
-      teamInfo: { leadAgent: 'beta-lead', memberAgents: ['beta-dev'] },
-      members: [{ id: 'beta-lead', role: 'lead' }, { id: 'beta-dev', role: 'member' }],
-    }),
-    [`/workbuddy/expert-marketplace/plugins/beta-team/agents/beta-lead.md`]: () => new Response('# Beta lead\n你是团长\n', { status: 200 }),
-    [`/workbuddy/expert-marketplace/plugins/beta-team/agents/beta-dev.md`]: () => new Response('# Beta dev\n你是开发\n', { status: 200 }),
-    [`/workbuddy/expert-marketplace/plugins/beta-team/skills/skill-a/SKILL.md`]: () => new Response('---\nname: skill-a\ndescription: demo\n---\nbody\n', { status: 200 }),
-    // missing SKILL.md and missing-persona prompt fall through to 404.
-  }
-  const fetchImpl = routeFetch(routes)
-  const base = { marketDir, catalogUrl: MARKET_URL, fetchImpl, catalog }
-
-  const alpha = await installExpert({ id: 'AlphaExpert', ...base })
-  assert.equal(alpha.ok, true)
-  assert.equal(alpha.plugin, 'alpha-expert')
-  assert.deepEqual(alpha.personaFiles, ['agents/alpha.md'])
-  assert.ok(alpha.warnings.some((w) => w.includes('plugin.json 不存在')))
-  const manifest = JSON.parse(await readFile(join(alpha.packageRoot, '.codebuddy-plugin', 'plugin.json'), 'utf8'))
-  assert.equal(manifest.name, 'alpha-expert')
-  assert.equal(manifest.expertType, 'agent')
-  assert.deepEqual(manifest.agents, ['./agents/alpha.md'])
-
-  const beta = await installExpert({ id: 'BetaTeam', ...base })
-  assert.equal(beta.kind, 'team')
-  assert.equal(beta.personaFiles.length, 2)
-  assert.deepEqual(beta.skills, ['skills/skill-a'])
-  assert.ok(beta.warnings.some((w) => w.includes('missing')), 'missing skill is reported, not fatal')
-  assert.ok(await stat(join(beta.packageRoot, 'skills', 'skill-a', 'SKILL.md')).then(() => true))
-
-  const records = await readInstalledRecords(marketDir)
-  assert.deepEqual(Object.keys(records).sort(), ['AlphaExpert', 'BetaTeam'])
-
-  const installed = await loadInstalledCatalog(marketDir)
-  const expertEntry = installed.find((e) => e.id === 'alpha-expert')
-  assert.ok(expertEntry !== undefined && expertEntry.kind === 'expert')
-  assert.ok(expertEntry.personas[0].text.includes('你是阿尔法'))
-  assert.equal(expertEntry.name, '阿尔法')
-  const teamEntry = installed.find((e) => e.id === 'beta-team')
-  assert.ok(teamEntry !== undefined && teamEntry.kind === 'team')
-  assert.equal(teamEntry.members.length, 2)
-  assert.ok(teamEntry.leadPersonaText.includes('你是团长'))
-  assert.ok(teamEntry.bridgeText.includes('beta-dev'))
-  const dev = teamEntry.members.find((m) => m.id === 'beta-dev')
-  assert.ok(dev.personaPath !== null && await stat(dev.personaPath).then(() => true))
-  assert.ok(teamEntry.skillDirs.some((dir) => dir.endsWith(join('skills', 'skill-a'))))
-
-  // Missing required persona -> explicit error, no partial install.
-  await assert.rejects(installExpert({ id: 'MissingPersona', ...base }), (error) => {
-    assert.ok(error instanceof MarketError)
-    assert.match(error.message, /下载人设失败/)
-    assert.match(error.message, /HTTP 404/)
-    return true
-  })
-  const afterFail = await readInstalledRecords(marketDir)
-  assert.equal(afterFail.MissingPersona, undefined)
-  await assert.rejects(stat(join(marketDir, 'installed', 'missing-persona')), /ENOENT/)
-
-  // Path safety: bad plugin names and traversal prompt paths are rejected.
-  await assert.rejects(installExpert({ id: 'WeirdPlugin', ...base }), /非法插件名/)
-  assert.equal(packageRelPath('/plugins/alpha-expert/agents/alpha.md', 'alpha-expert'), 'agents/alpha.md')
-  assert.equal(packageRelPath('/plugins/alpha-expert/../../evil.md', 'alpha-expert'), null)
-  assert.equal(packageRelPath('/plugins/alpha-expert/agents/../../evil.md', 'alpha-expert'), null)
-  assert.equal(packageRelPath('/plugins/alpha-expert/agents\\evil.md', 'alpha-expert'), null)
-  assert.equal(packageRelPath('/plugins/other/agents/x.md', 'alpha-expert'), null)
-  assert.equal(packageRelPath('/plugins/alpha-expert/agents/C:/x.md', 'alpha-expert'), null)
-  assert.equal(packageRelPath('https://cdn.test/plugins/alpha-expert/agents/alpha.md', 'alpha-expert'), 'agents/alpha.md')
-  assert.throws(() => validatePluginName('../evil'), /非法插件名/)
-  assert.throws(() => validatePluginName('a/b'), /非法插件名/)
-  assert.equal(validatePluginName('cloud-ops-team'), 'cloud-ops-team')
-
-  // Uninstall removes the package dir + record only for the requested id.
-  const removed = await uninstallExpert({ id: 'BetaTeam', marketDir })
-  assert.equal(removed.ok, true)
-  assert.equal(removed.plugin, 'beta-team')
-  await assert.rejects(stat(join(marketDir, 'installed', 'beta-team')), /ENOENT/)
-  const afterUninstall = await loadInstalledCatalog(marketDir)
-  assert.deepEqual(afterUninstall.map((e) => e.id), ['alpha-expert'])
-  assert.equal((await readInstalledRecords(marketDir)).AlphaExpert.id, 'AlphaExpert')
-  await assert.rejects(uninstallExpert({ id: 'BetaTeam', marketDir }), /未安装/)
+await check('market: module is local-only (no remote download/install/cache exports)', () => {
+  assert.equal(marketModule.installExpert, undefined)
+  assert.equal(marketModule.uninstallExpert, undefined)
+  assert.equal(marketModule.fetchExpertCatalog, undefined)
+  assert.equal(marketModule.readCachedCatalog, undefined)
+  assert.equal(marketModule.defaultMarketDir, undefined)
+  assert.equal(marketModule.MARKET_CATALOG_URL, undefined)
+  assert.equal(marketModule.MARKET_ORIGIN, undefined)
 })
 
 // ── DSH home defaults & legacy migration ──────────────────────────────────

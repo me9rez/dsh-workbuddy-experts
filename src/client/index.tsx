@@ -1,9 +1,9 @@
 /**
  * Browser plugin for dsh-workbuddy-experts: injects the per-session expert
- * picker into the composer area and the "专家市场" sidebar entry + page. Every
- * session renders its own control that reads/writes the host's HTTP channel,
- * so choosing an expert there tells the host to (re)inject that expert's
- * persona into the session.
+ * picker into the composer area and the read-only "本地专家" sidebar entry +
+ * page (local WorkBuddy experts only). Every session renders its own control
+ * that reads/writes the host's HTTP channel, so choosing an expert there tells
+ * the host to (re)inject that expert's persona into the session.
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -26,7 +26,7 @@ export const inject = ['slots'] as const
  */
 export const EXPERT_SLOT = 'conversation.input.right'
 
-/** Shared main-panel key and sidebar launcher id for the market page. */
+/** Shared main-panel key and sidebar launcher id for the local expert library page. */
 export const MARKET_PANEL_ID = 'workbuddy-expert-market'
 
 interface SidebarPanelIconOwnerProps {
@@ -57,7 +57,7 @@ export function apply(ctx: ClientContext): void {
     inject: (sessionId: string): ExpertSelectProps => ({ sessionId }),
   }, ExpertSelect))
 
-  // Expert market panel (main keyed slot) + its sidebar launcher row.
+  // Local expert library panel (main keyed slot) + its sidebar launcher row.
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: MARKET_PANEL_ID,
@@ -66,6 +66,6 @@ export function apply(ctx: ClientContext): void {
     name: 'sidebar.panellist',
     id: MARKET_PANEL_ID,
     order: 20,
-    label: '专家市场',
+    label: '本地专家',
   }, MarketPanelIcon))
 }

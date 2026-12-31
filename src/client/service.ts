@@ -53,7 +53,11 @@ export interface MarketMember {
   profession: string
   role: string
   avatar?: string
-  promptFile?: string
+}
+
+export interface MarketSkill {
+  name: string
+  description: string
 }
 
 export interface MarketListItem {
@@ -69,66 +73,22 @@ export interface MarketListItem {
   avatar: string
   memberCount: number
   leadName: string | null
+  skillCount: number
   defaultInitPrompt?: string
-  quickPrompts?: string[]
-  promptFile?: string
-  installed?: boolean
 }
 
 export interface MarketEntry extends MarketListItem {
+  skills: MarketSkill[]
   members: MarketMember[]
-}
-
-export interface MarketCategory {
-  id: string
-  name: string
-  description: string
 }
 
 export interface MarketCatalogResult {
   entries: MarketListItem[]
-  categories: MarketCategory[]
   total: number
-  fetchedAt: number
-  source: string
-  warning?: string | null
-}
-
-export interface MarketInstallRecord {
-  id: string
-  plugin: string
-  kind: MarketKind
-  name: string
-  installedAt: string
-  personaFiles: string[]
-  skills: string[]
-  warnings: string[]
 }
 
 export interface MarketDetailResult {
-  entry: MarketEntry & { installed?: boolean }
-  installRecord: MarketInstallRecord | null
-}
-
-export interface MarketInstallResult extends MarketInstallRecord {
-  ok: true
-  packageRoot: string
-}
-
-export interface MarketUninstallResult {
-  ok: true
-  id: string
-  plugin: string
-  packageRoot: string
-}
-
-export interface MarketRefreshResult {
-  ok: true
-  total: number
-  categories: number
-  fetchedAt: number
-  source: string
-  warning?: string | null
+  entry: MarketEntry
 }
 
 function postJson<T>(path: string, body: unknown): Promise<T> {
@@ -171,25 +131,12 @@ export function selectSelection(sessionId: string, selection: Selection | null):
   return postJson<SelectResult>('/select', body)
 }
 
-/** Fetch the cached market catalog (all entries; filtering happens in the page). */
+/** Fetch the local expert library catalog (all entries; filtering happens in the page). */
 export function fetchMarketCatalog(): Promise<MarketCatalogResult> {
   return fetch(`${BASE}/market/catalog`).then((r) => parse<MarketCatalogResult>(r))
 }
 
-/** Fetch one market entry's detail (metadata + team members, no persona bodies). */
+/** Fetch one local entry's detail (metadata + team members + skills, no persona bodies). */
 export function fetchMarketDetail(id: string): Promise<MarketDetailResult> {
   return fetch(`${BASE}/market/detail?id=${encodeURIComponent(id)}`).then((r) => parse<MarketDetailResult>(r))
-}
-
-/** Revalidate the market catalog against the CDN. */
-export function refreshMarket(): Promise<MarketRefreshResult> {
-  return postJson<MarketRefreshResult>('/market/refresh', {})
-}
-
-export function installMarketExpert(id: string): Promise<MarketInstallResult> {
-  return postJson<MarketInstallResult>('/market/install', { id })
-}
-
-export function uninstallMarketExpert(id: string): Promise<MarketUninstallResult> {
-  return postJson<MarketUninstallResult>('/market/uninstall', { id })
 }

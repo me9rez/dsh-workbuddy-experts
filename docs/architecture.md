@@ -1,6 +1,6 @@
 # dsh-workbuddy-experts 架构
 
-> 复用 WorkBuddy 专家市场（`expertType: "agent"` 独立专家与 `"team"` 专家团），在 dsh Web 每个会话输入框旁提供「专家选择器」，并在侧边栏提供「专家市场」页面（浏览/安装/卸载）。
+> 复用本机 WorkBuddy 已下载的专家（`expertType: "agent"` 独立专家与 `"team"` 专家团），在 dsh Web 每个会话输入框旁提供「专家选择器」，并在侧边栏提供只读的「本地专家」页面（仅展示本地 `root` 下的专家库，不联网/不安装）。
 > 选中条目 → 人设进入该会话 system prompt、技能进入该会话技能目录；两者跟随切换动态更新，选择跨刷新/重开持久化。连接器（connectors）不处理。
 
 ---
@@ -13,29 +13,29 @@
 │   ExpertSelect → 注入 slot: conversation.input.right     │
 │   (portal + fixed 下拉, 分组/描述换行/打勾, 外点关闭护盾)    │
 │   MarketPage   → main keyed 槽 workbuddy-expert-market    │
-│                  + sidebar.panellist「专家市场」入口        │
+│                  + sidebar.panellist「本地专家」入口        │
 │   数据通道: fetch /plugins/dsh-workbuddy-experts/{catalog, │
-│             current,select,market/*}                      │
+│             current,select,market/catalog,detail,avatar}  │
 └──────────────┬──────────────────────────────────────────┘
                │ HTTP
 ┌─ 主机 ────────┼──────────────────────────────────────────┐
 │ 宿主插件 @me9rez/dsh-workbuddy-experts                    │
 │   inject: ['agents','systemPrompt','skills',...]         │
-│   ├─ 目录扫描   loadCatalog(root + <marketDir>/installed)  │
+│   ├─ 目录扫描   loadCatalog(root)（仅本地 WorkBuddy 完整包） │
 │   ├─ 持久化     SelectionStore(<dshHome>/workbuddy-experts/state.json)
 │   ├─ 人设      全局 systemPrompt.section('expert:persona',
 │   │              text 为函数: 每步按 context.agent.id 读内存表)
 │   ├─ 技能       全局 scope 门控 SkillProvider:
 │   │              list(options.scope)→sessionId→所选条目→其 skills
-│   ├─ 市场       marketUrl 目录下载/ETag 缓存 + 安装/卸载
-│   ├─ HTTP       catalog / current / select / market/* 路由
+│   ├─ 本地市场   本地 root 扫描结果 → 只读投影（元数据/成员/技能/头像）
+│   ├─ HTTP       catalog / current / select / market/{catalog,detail,avatar}
 │   └─ 日志        <dshHome>/workbuddy-experts/workbuddy-experts.log
 └──────────────────────────────────────────────────────────┘
 ```
 
 **核心循环**：用户点选专家/团队 → 客户端 POST `select {sessionId, kind, id}` → 主机
 `select()` 持久化 + 更新内存人设表 + `providerControl.invalidate()` 刷技能缓存 →
-下一模型步系统提示词/技能目录即反映（dsh 每步重组装）。市场安装/卸载后立即重载目录并刷新技能缓存。
+下一模型步系统提示词/技能目录即反映（dsh 每步重组装）。本地专家库页面只读，不修改任何状态或文件。
 
 ---
 
@@ -68,14 +68,19 @@
 客户端 slot 注入的 `sessionId`、`agent.id`、`agent.session.id`、`SelectionStore` 的键是同一个值，
 因此人设函数与技能门控都能精确落到对应会话。
 
-### 2.4 专家市场（0.4.0）
+### 2.4 本地专家库（0.5.0）
 
-- 目录来自 `marketUrl`（默认 WorkBuddy 公开 `expert_center.json`）：ETag 缓存于 `<marketDir>/cache/`、16MB 上限、
-  超时与 UA，网络失败回落磁盘缓存；`/market/catalog` 与 `/market/detail` 优先读缓存，`/market/refresh` 重新校验。
-- 安装把 `plugin.json`（缺失时由目录条目合成）、人设 md、可拉取的 `skills/<name>/SKILL.md` 与本地头像原子写入
-  `<marketDir>/installed/<plugin>/` 并记录到 `installed.json`；必填人设 404/失败则整体失败。
-- `loadInstalledCatalog` 把市场安装项交给同一个 catalog 扫描器，与 `root` 一起进入 `/catalog`、选择器、人设注入
-  与技能隔离；同 id 时本地 `root` 优先。卸载只删除市场安装包与记录，不触碰 `root`。
+- 只扫描配置的本地 `root`（WorkBuddy 已下载并解压的专家/团队完整包），不加载市场安装目录，
+  不联网、不下载、不缓存、不安装/卸载。
+- `src/market.ts` 是纯只读投影：把 `loadCatalog(root)` 的 `ExpertEntry`/`TeamEntry` 映射为页面元数据
+  （`id`/`kind`/`name`/`profession`/`description`/`tags`/`categoryId`/`avatar`/`memberCount`/`leadName`/`skillCount` 等），
+  detail 额外返回团队成员与技能列表（读取条目 `skillDirs` 下 `SKILL.md` 的 `name`/`description`，支持直接技能目录与
+  `skills/` 容器，按名称去重）。
+- HTTP 路由只读：`GET /market/catalog`（支持 `q`/`kind`/`category` 过滤）、`GET /market/detail?id=`、
+  `GET /market/avatar?id=&member=`（只读取扫描到的包内头像，路径限制在 package root 内）。不再提供
+  `/market/install`、`/market/uninstall`、`/market/refresh`。
+- 客户端「本地专家」页面展示本地专家/专家团，支持搜索与类型（全部/专家/专家团）筛选，详情展示成员与技能列表；
+  不显示安装/卸载/刷新按钮，也不发远程请求。
 
 ---
 
@@ -83,13 +88,13 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/index.ts` | 宿主入口：Config/apply；目录扫描、持久化、人设段、技能门控 provider、市场路由、HTTP、日志、启动恢复/卸载 |
-| `src/catalog.ts` | 纯逻辑：扫描 `root` 下的专家/团队包、解析 `plugin.json`、归一化人设（frontmatter 剥离、`${CODEBUDDY_PLUGIN_ROOT}` 绝对化、`${VAR}` 标记、`{{...}}` 中和）、生成团队桥接段 |
-| `src/market.ts` | 纯逻辑：市场目录下载/ETag 缓存/映射、安装/卸载、路径安全 |
+| `src/index.ts` | 宿主入口：Config/apply；目录扫描、持久化、人设段、技能门控 provider、本地市场只读路由、HTTP、日志、启动恢复/卸载 |
+| `src/catalog.ts` | 纯逻辑：扫描 `root` 下的专家/团队包、解析 `plugin.json`（含标签/分类/成员头像）、归一化人设（frontmatter 剥离、`${CODEBUDDY_PLUGIN_ROOT}` 绝对化、`${VAR}` 标记、`{{...}}` 中和）、生成团队桥接段 |
+| `src/market.ts` | 纯逻辑：本地专家库只读投影（列表/详情/筛选/技能扫描/头像路径安全），无网络无缓存无安装 |
 | `src/persona.ts` | 人设段常量/登记助手（全局函数式段的 text 生成） |
 | `src/expert-provider.ts` | scope 门控技能 provider：`createExpertSkillProvider` + `sessionIdOf` + provider 字段改写 |
 | `src/state.ts` | 纯逻辑：SelectionStore（持久化）+ resolvePath + appendLogFile + `<dshHome>` 解析与旧状态迁移 |
-| `src/client/*` | ExpertSelect（portal 下拉）、MarketPage（市场页）、service（HTTP 客户端）、index.tsx（slot 注入与侧边栏入口） |
+| `src/client/*` | ExpertSelect（portal 下拉）、MarketPage（本地专家只读页）、service（HTTP 客户端）、index.tsx（slot 注入与侧边栏入口） |
 
 ---
 
@@ -97,13 +102,11 @@
 
 | key | 默认 | 说明 |
 |---|---|---|
-| `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | 本地专家/团队包目录（只扫描下一层子目录） |
+| `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | 本地 WorkBuddy 已下载专家/团队包目录（只扫描下一层子目录） |
 | `stateFile` | `<dshHome>/workbuddy-experts/state.json` | 按会话选择持久化（`<dshHome>` = `$DSH_HOME`，否则 `~/.dsh`） |
 | `logFile` | `<dshHome>/workbuddy-experts/workbuddy-experts.log` | 插件诊断日志 |
 | `maxPersonaBytes` | `65536` | 人设超长截断（团队只截主理人） |
 | `personaOrder` | `0` | `expert:persona` 段 order |
-| `marketUrl` | WorkBuddy 公开 `expert_center.json` | 市场目录 JSON 地址 |
-| `marketDir` | `<dshHome>/workbuddy-experts/market` | 市场缓存与安装目录（`cache/`、`installed/`、`installed.json`） |
 
 ---
 
@@ -114,4 +117,4 @@
 - **人设按会话隔离，技能也按会话隔离**（scope 门控）；子代理仅映射直接父会话。跨会话互不泄漏。
 - 技能 provider 内层用 `FileSystemSkillProvider` 做发现；候选/定义 `provider` 字段统一改写为 `'experts'`。
 - 客户端下拉为 portal + fixed，规避通栏 dock 拉伸与外点吞点击（详见 docs/layout-debug.md）。
-- 市场只下载 `SKILL.md` 单文件、不列目录；完整限制与验证记录见 README 与 docs/VERIFICATION.md。
+- 本地专家库只读：不联网、不下载、不安装/卸载/刷新，不创建/读写市场缓存；新下载的包需重启 dsh 后出现。完整限制与验证记录见 README 与 docs/VERIFICATION.md。

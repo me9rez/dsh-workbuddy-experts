@@ -1,8 +1,8 @@
 /**
- * Expert market panel: browses the WorkBuddy public expert catalog served by
- * the host (`/plugins/dsh-workbuddy-experts/market/*`), shows detail with team
- * members, and installs/uninstalls packages into the DSH-home market dir.
- * Installed entries join the regular /catalog and the composer picker.
+ * Local expert library panel: read-only view of the WorkBuddy experts and
+ * teams already downloaded under the local `root` (projected by the host from
+ * the catalog scan via `/plugins/dsh-workbuddy-experts/market/*`). No network,
+ * no install/uninstall/refresh.
  */
 import { type ReactNode } from 'react';
 /** Sidebar launcher glyph (rendered at the size the sidebar asks for). */

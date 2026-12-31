@@ -313,6 +313,11 @@
   overflow: hidden;
 }
 
+.rowMeta {
+  color: var(--wbe-text-tertiary);
+  font-size: 12px;
+}
+
 .avatar {
   flex: none;
   width: 32px;

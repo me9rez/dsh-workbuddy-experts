@@ -2,6 +2,16 @@
 
 按版本倒序记录兼容关系与更新要点。
 
+## 0.5.0 — 只读本地 WorkBuddy 专家库
+
+- 专家市场不再联网下载/安装/卸载/刷新：移除远程目录下载、ETag 缓存与安装逻辑；不再请求 WorkBuddy CDN / Flowy / ModelScope / 任何远程地址，不再创建或读写 `<marketDir>` 下的缓存与 `installed/`。
+- 移除配置项 `marketUrl`、`marketDir`（`cordis.patch.yml`、Config schema、类型、文档同步）；保留 `root`、`stateFile`、`logFile`、`maxPersonaBytes`、`personaOrder`。
+- 专家市场页面改为只读「本地专家」库：展示本地 `root` 下已下载的单专家与专家团（头像、名称、职业、标签、简介、类型、成员数/技能数），支持搜索与按类型（全部/专家/专家团）筛选，右侧详情展示成员列表与技能列表；不显示安装/卸载/刷新按钮，空状态提示先在 WorkBuddy 中下载/安装。
+- HTTP 路由改为只读本地接口：`/market/catalog`、`/market/detail`、`/market/avatar` 仅从本地 `root` 扫描结果投影；移除 `/market/install`、`/market/uninstall`、`/market/refresh`。
+- catalog 只扫描本地 `root`，不再加载 `<marketDir>/installed`；专家包也自动复用默认 `skills/` 目录，投影返回本地标签/分类/成员头像与技能列表。
+- 输入框「专家」选择器、人设注入、团队桥接、技能隔离与选择持久化保持不变。
+- `scripts/verify.mjs` 去掉市场下载/缓存/安装测试，改为本地只读投影、筛选、技能扫描与模块无远程导出检查。
+
 ## 0.4.0 — 适配 dsh `^0.4.1-alpha.1`
 
 - 新增「专家市场」：侧边栏入口 + 中文市场页面（搜索、类型/分类筛选、详情、团队成员、安装/卸载/刷新）。

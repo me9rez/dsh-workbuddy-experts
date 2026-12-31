@@ -1,9 +1,9 @@
 /**
  * Browser plugin for dsh-workbuddy-experts: injects the per-session expert
- * picker into the composer area and the "专家市场" sidebar entry + page. Every
- * session renders its own control that reads/writes the host's HTTP channel,
- * so choosing an expert there tells the host to (re)inject that expert's
- * persona into the session.
+ * picker into the composer area and the read-only "本地专家" sidebar entry +
+ * page (local WorkBuddy experts only). Every session renders its own control
+ * that reads/writes the host's HTTP channel, so choosing an expert there tells
+ * the host to (re)inject that expert's persona into the session.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis';
 /** Required client service: the UI slot registry. */
@@ -15,7 +15,7 @@ export declare const inject: readonly ['slots'];
  * Change this constant if a profile exposes a different in-input slot.
  */
 export declare const EXPERT_SLOT = "conversation.input.right";
-/** Shared main-panel key and sidebar launcher id for the market page. */
+/** Shared main-panel key and sidebar launcher id for the local expert library page. */
 export declare const MARKET_PANEL_ID = "workbuddy-expert-market";
 interface SidebarPanelIconOwnerProps {
     readonly size: number;

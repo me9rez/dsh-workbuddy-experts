@@ -30,6 +30,10 @@ export interface ExpertEntry {
   profession: string
   /** One-line description (displayDescription zh → en → ''). */
   description: string
+  /** Localized tags (zh → en) from the manifest. */
+  tags: string[]
+  /** WorkBuddy category id (e.g. `01-ProductDesign`), when present. */
+  categoryId: string
   /** Absolute avatar path, when present. */
   avatar?: string
   /** Default init prompt (zh → en), when present. */
@@ -52,6 +56,8 @@ export interface TeamMember {
   role: string
   /** Duty / profession label. */
   duty: string
+  /** Absolute avatar path, when present. */
+  avatar?: string
   /** Absolute local persona markdown path, or null when not available locally. */
   personaPath: string | null
   /** Optional bundled skill roots for this member. */
@@ -69,6 +75,8 @@ export interface TeamEntry {
   name: string
   profession: string
   description: string
+  tags: string[]
+  categoryId: string
   avatar?: string
   defaultInitPrompt?: string
   /** Absolute package root of the team. */
@@ -96,6 +104,8 @@ interface RawPluginJson {
   profession?: unknown
   description?: unknown
   displayDescription?: unknown
+  tags?: unknown
+  categoryId?: unknown
   avatar?: string
   defaultInitPrompt?: unknown
   agents?: unknown
@@ -112,6 +122,7 @@ interface RawTeamMember {
   duty?: unknown
   role?: unknown
   skills?: unknown
+  avatar?: unknown
 }
 
 interface PersonaFrontmatter {
@@ -131,6 +142,15 @@ function pick(value: unknown): string {
     if (typeof o.en === 'string') return o.en
   }
   return ''
+}
+
+function pickTags(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.map(pick).filter((tag) => tag.length > 0)
+}
+
+function pickCategoryId(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
 }
 
 async function readText(path: string): Promise<string | null> {
@@ -230,6 +250,12 @@ async function buildExpertFromJson(pkgRoot: string, json: RawPluginJson): Promis
   const skillDirs = (Array.isArray(json.skills) ? json.skills : [])
     .filter((s): s is string => typeof s === 'string' && s.length > 0)
     .map((s) => resolve(pkgRoot, s))
+  // WorkBuddy packages also ship skills under the default `skills/` container
+  // even when the manifest omits the `skills` field.
+  const defaultSkillsDir = resolve(pkgRoot, 'skills')
+  if (await isDirectory(defaultSkillsDir) && !skillDirs.includes(defaultSkillsDir)) {
+    skillDirs.push(defaultSkillsDir)
+  }
 
   const id = json.name ?? json.agentName ?? pkgRoot.split(/[\\/]/).pop() ?? pkgRoot
   return {
@@ -238,6 +264,8 @@ async function buildExpertFromJson(pkgRoot: string, json: RawPluginJson): Promis
     name: pick(json.displayName) || id,
     profession: pick(json.profession),
     description: pick(json.displayDescription) || pick(json.description),
+    tags: pickTags(json.tags),
+    categoryId: pickCategoryId(json.categoryId),
     avatar: typeof json.avatar === 'string' && json.avatar.length > 0 ? resolve(pkgRoot, json.avatar) : undefined,
     defaultInitPrompt: pick(json.defaultInitPrompt) || undefined,
     packageRoot: pkgRoot,
@@ -311,6 +339,9 @@ async function buildTeamFromPackage(pkgRoot: string, json: RawPluginJson): Promi
       name: pick(rawMember?.name) || pick(rawMember?.displayName) || meta.displayName || meta.name || id,
       role,
       duty: pick(rawMember?.profession) || pick(rawMember?.duty) || meta.profession || '',
+      avatar: typeof rawMember?.avatar === 'string' && rawMember.avatar.length > 0
+        ? resolve(pkgRoot, rawMember.avatar)
+        : undefined,
       personaPath,
       skillDirs,
     })
@@ -340,6 +371,8 @@ async function buildTeamFromPackage(pkgRoot: string, json: RawPluginJson): Promi
     name,
     profession,
     description,
+    tags: pickTags(json.tags),
+    categoryId: pickCategoryId(json.categoryId),
     avatar: typeof json.avatar === 'string' && json.avatar.length > 0 ? resolve(pkgRoot, json.avatar) : undefined,
     defaultInitPrompt: pick(json.defaultInitPrompt) || undefined,
     packageRoot: pkgRoot,

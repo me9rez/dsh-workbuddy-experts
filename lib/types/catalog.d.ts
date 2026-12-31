@@ -25,6 +25,10 @@ export interface ExpertEntry {
     profession: string;
     /** One-line description (displayDescription zh → en → ''). */
     description: string;
+    /** Localized tags (zh → en) from the manifest. */
+    tags: string[];
+    /** WorkBuddy category id (e.g. `01-ProductDesign`), when present. */
+    categoryId: string;
     /** Absolute avatar path, when present. */
     avatar?: string;
     /** Default init prompt (zh → en), when present. */
@@ -49,6 +53,8 @@ export interface TeamMember {
     role: string;
     /** Duty / profession label. */
     duty: string;
+    /** Absolute avatar path, when present. */
+    avatar?: string;
     /** Absolute local persona markdown path, or null when not available locally. */
     personaPath: string | null;
     /** Optional bundled skill roots for this member. */
@@ -65,6 +71,8 @@ export interface TeamEntry {
     name: string;
     profession: string;
     description: string;
+    tags: string[];
+    categoryId: string;
     avatar?: string;
     defaultInitPrompt?: string;
     /** Absolute package root of the team. */
