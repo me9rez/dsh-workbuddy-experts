@@ -10,7 +10,7 @@
  * Run: `node scripts/verify.mjs`
  */
 
-import { mkdtemp, writeFile, rm, readFile, mkdir, stat } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, readFile, mkdir, stat, symlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -27,7 +27,8 @@ import {
 import { sessionIdOf } from '../src/expert-provider.ts'
 import {
   MARKET_AVATAR_PATH, projectCatalog, toListItem, filterMarketEntries,
-  resolveAvatarPath, listSkills,
+  resolveAvatarPath, listSkills, readMarketSkill, readMarketSkillFile, readMarketMember,
+  MarketError, MAX_SKILL_ATTACHMENTS, MAX_SKILL_FILE_BYTES, MAX_PERSONA_PREVIEW_BYTES,
 } from '../src/market.ts'
 import * as marketModule from '../src/market.ts'
 
@@ -440,6 +441,224 @@ await check('market: module is local-only (no remote download/install/cache expo
   assert.equal(marketModule.defaultMarketDir, undefined)
   assert.equal(marketModule.MARKET_CATALOG_URL, undefined)
   assert.equal(marketModule.MARKET_ORIGIN, undefined)
+})
+
+// ── skill & member preview (read-only local routes, offline) ───────────────
+async function expectMarketError(fn, status, label) {
+  try {
+    await fn()
+  } catch (err) {
+    assert.ok(err instanceof MarketError, `${label}: expected MarketError, got ${err}`)
+    assert.equal(err.status, status, `${label}: expected ${status}, got ${err.status} (${err.message})`)
+    return err
+  }
+  assert.fail(`${label}: expected MarketError ${status}`)
+}
+
+const skillRoot = join(root, 'skill-preview-root')
+const outsideSecret = join(root, 'outside-secret.md')
+const symlinkFlags = { file: false, dir: false, persona: false }
+
+async function writeSkillFixture() {
+  const skillPkg = join(skillRoot, 'skill-pkg')
+  const demoSkill = join(skillPkg, 'skills', 'demo-skill')
+  const memberPkg = join(skillRoot, 'member-pkg')
+  const escapePkg = join(skillRoot, 'escape-pkg')
+  const bigPkg = join(skillRoot, 'big-pkg')
+  await Promise.all([
+    mkdir(join(skillPkg, '.codebuddy-plugin'), { recursive: true }),
+    mkdir(join(skillPkg, 'agents'), { recursive: true }),
+    mkdir(join(demoSkill, 'references'), { recursive: true }),
+    mkdir(join(demoSkill, 'scripts'), { recursive: true }),
+    mkdir(join(demoSkill, 'assets'), { recursive: true }),
+    mkdir(join(skillPkg, 'skills', 'alias-dir'), { recursive: true }),
+    mkdir(join(skillPkg, 'skills', 'many-skill', 'files'), { recursive: true }),
+    mkdir(join(memberPkg, '.codebuddy-plugin'), { recursive: true }),
+    mkdir(join(memberPkg, 'agents'), { recursive: true }),
+    mkdir(join(memberPkg, 'skills', 'team-skill'), { recursive: true }),
+    mkdir(join(escapePkg, '.codebuddy-plugin'), { recursive: true }),
+    mkdir(join(bigPkg, '.codebuddy-plugin'), { recursive: true }),
+    mkdir(join(bigPkg, 'agents'), { recursive: true }),
+  ])
+  await writeFile(outsideSecret, '# 外部机密\n不应被读取\n')
+  await Promise.all([
+    writeFile(join(skillPkg, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'skill-pkg', expertType: 'agent',
+      displayName: { zh: '技能专家' }, profession: { zh: '测试职业' }, displayDescription: { zh: '技能测试专家' },
+      agents: ['./agents/main.md'],
+    })),
+    writeFile(join(skillPkg, 'agents', 'main.md'), '---\nname: main\n---\n# 主理人\n你是技能测试专家\n'),
+    writeFile(join(demoSkill, 'SKILL.md'), '---\nname: demo-skill\ndescription: 演示技能描述\n---\n# 演示技能\n\n正文段落\n\n```js\nconsole.log("hi")\n```\n\n- 条目一\n- 条目二\n'),
+    writeFile(join(demoSkill, 'references', 'guide.md'), '# 指南\n参考内容\n'),
+    writeFile(join(demoSkill, 'scripts', 'run.py'), 'print("hello")\n'),
+    writeFile(join(demoSkill, 'assets', 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+    writeFile(join(demoSkill, '.secret.md'), 'hidden file is not listed\n'),
+    writeFile(join(skillPkg, 'skills', 'alias-dir', 'SKILL.md'), '---\nname: alias-name\ndescription: 别名技能\n---\n别名正文\n'),
+    writeFile(join(skillPkg, 'skills', 'many-skill', 'SKILL.md'), '---\nname: many-skill\ndescription: 多附件技能\n---\n多附件\n'),
+    writeFile(join(memberPkg, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'member-pkg', expertType: 'team',
+      displayName: { zh: '预览团' }, profession: { zh: '团队' }, displayDescription: { zh: '团队描述' },
+      agents: ['./agents/lead.md', './agents/worker.md'],
+      teamInfo: { leadAgent: 'lead', memberAgents: ['worker', 'ghost'] },
+      members: [
+        { id: 'lead', role: 'lead', name: { zh: '团长' }, profession: { zh: '主理人' } },
+        { id: 'worker', role: 'member', name: { zh: '成员甲' }, profession: { zh: '分析' } },
+        { id: 'ghost', role: 'member', name: { zh: '幽灵' }, profession: { zh: '缺人设' } },
+      ],
+      skills: ['./skills/team-skill'],
+    })),
+    writeFile(join(memberPkg, 'agents', 'lead.md'), '---\nname: lead\n---\n你是团长\n'),
+    writeFile(join(memberPkg, 'agents', 'worker.md'), '---\nname: worker\n---\n你是成员甲\n'),
+    writeFile(join(memberPkg, 'skills', 'team-skill', 'SKILL.md'), '---\nname: team-skill\ndescription: 团队技能\n---\n团队技能正文\n'),
+    writeFile(join(escapePkg, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'escape-pkg', expertType: 'agent', displayName: { zh: '越界专家' },
+      agents: ['./../../outside-secret.md'],
+    })),
+    writeFile(join(bigPkg, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+      name: 'big-pkg', expertType: 'agent', displayName: { zh: '大人设' },
+      agents: ['./agents/main.md'],
+    })),
+    writeFile(join(bigPkg, 'agents', 'main.md'), `# big\n${'x'.repeat(MAX_PERSONA_PREVIEW_BYTES)}`),
+  ])
+  await Promise.all(Array.from({ length: MAX_SKILL_ATTACHMENTS + 3 }, (_, index) =>
+    writeFile(join(skillPkg, 'skills', 'many-skill', 'files', `f${String(index).padStart(3, '0')}.txt`), `file ${index}\n`)))
+
+  try {
+    await symlink(outsideSecret, join(demoSkill, 'references', 'leak.md'), 'file')
+    symlinkFlags.file = true
+  } catch { /* symlinks may need privileges on Windows */ }
+  if (symlinkFlags.file) {
+    try {
+      const outsideSkill = join(root, 'outside-skill')
+      await mkdir(outsideSkill, { recursive: true })
+      await writeFile(join(outsideSkill, 'SKILL.md'), '---\nname: escape-link\n---\n外部技能\n')
+      await symlink(outsideSkill, join(skillPkg, 'skills', 'escape-link'), 'dir')
+      symlinkFlags.dir = true
+    } catch { /* optional escape check */ }
+    try {
+      const symlinkPkg = join(skillRoot, 'symlink-pkg')
+      await mkdir(join(symlinkPkg, '.codebuddy-plugin'), { recursive: true })
+      await mkdir(join(symlinkPkg, 'agents'), { recursive: true })
+      await writeFile(join(symlinkPkg, '.codebuddy-plugin', 'plugin.json'), JSON.stringify({
+        name: 'symlink-pkg', expertType: 'agent', displayName: { zh: '符号链接专家' },
+        agents: ['./agents/main.md'],
+      }))
+      await symlink(outsideSecret, join(symlinkPkg, 'agents', 'main.md'), 'file')
+      symlinkFlags.persona = true
+    } catch { /* optional escape check */ }
+  }
+}
+
+await writeSkillFixture()
+const skillEntries = await loadCatalog(skillRoot)
+
+await check('market: readMarketSkill returns SKILL.md, attachments (sorted/capped) and safe lookup errors', async () => {
+  const skill = await readMarketSkill(skillEntries, 'skill-pkg', 'demo-skill')
+  assert.equal(skill.plugin, 'skill-pkg')
+  assert.equal(skill.id, 'demo-skill')
+  assert.equal(skill.name, 'demo-skill')
+  assert.equal(skill.description, '演示技能描述')
+  assert.ok(skill.content.includes('# 演示技能'))
+  assert.ok(skill.content.includes('console.log("hi")'))
+  assert.equal(skill.attachmentsTruncated, false)
+  assert.deepEqual(skill.attachments, [
+    { path: 'assets/pic.png', size: 4 },
+    { path: 'references/guide.md', size: Buffer.byteLength('# 指南\n参考内容\n') },
+    { path: 'scripts/run.py', size: Buffer.byteLength('print("hello")\n') },
+  ], 'SKILL.md, hidden files and symlinks are excluded; attachments are path-sorted')
+
+  const alias = await readMarketSkill(skillEntries, 'skill-pkg', 'alias-name')
+  assert.equal(alias.id, 'alias-dir', 'frontmatter name resolves to its skill dir')
+  assert.equal(alias.name, 'alias-name')
+  assert.equal(alias.description, '别名技能')
+  assert.ok(alias.content.includes('别名正文'))
+  assert.deepEqual(alias.attachments, [])
+
+  const teamSkill = await readMarketSkill(skillEntries, 'member-pkg', 'team-skill')
+  assert.equal(teamSkill.plugin, 'member-pkg')
+  assert.ok(teamSkill.content.includes('团队技能正文'))
+
+  const many = await readMarketSkill(skillEntries, 'skill-pkg', 'many-skill')
+  assert.equal(many.attachments.length, MAX_SKILL_ATTACHMENTS)
+  assert.equal(many.attachmentsTruncated, true)
+  const manyPaths = many.attachments.map((file) => file.path)
+  assert.deepEqual(manyPaths, [...manyPaths].sort(), 'capped attachment list stays path-sorted')
+  assert.equal(many.attachments[0].path, 'files/f000.txt')
+
+  await expectMarketError(() => readMarketSkill(skillEntries, 'no-such-plugin', 'demo-skill'), 404, 'unknown plugin')
+  await expectMarketError(() => readMarketSkill(skillEntries, 'skill-pkg', 'no-such-skill'), 404, 'unknown skill')
+  await expectMarketError(() => readMarketSkill(skillEntries, '../skill-pkg', 'demo-skill'), 400, 'traversal plugin')
+  await expectMarketError(() => readMarketSkill(skillEntries, 'skill-pkg', '../demo-skill'), 400, 'traversal skill')
+  await expectMarketError(() => readMarketSkill(skillEntries, 'skill-pkg', 'C:\\demo-skill'), 400, 'absolute skill')
+  if (symlinkFlags.dir) {
+    await expectMarketError(() => readMarketSkill(skillEntries, 'skill-pkg', 'escape-link'), 404, 'symlink skill dir escape')
+  }
+})
+
+await check('market: readMarketSkillFile previews text files and rejects traversal/binary/oversized/symlink', async () => {
+  const guide = await readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'references/guide.md')
+  assert.equal(guide.path, 'references/guide.md')
+  assert.equal(guide.content, '# 指南\n参考内容\n')
+  assert.equal(guide.size, Buffer.byteLength('# 指南\n参考内容\n'))
+
+  const script = await readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'scripts/run.py')
+  assert.equal(script.content, 'print("hello")\n')
+
+  await mkdir(join(skillRoot, 'skill-pkg', 'skills', 'demo-skill', 'references'), { recursive: true })
+  await writeFile(join(skillRoot, 'skill-pkg', 'skills', 'demo-skill', 'references', 'huge.txt'), 'x'.repeat(MAX_SKILL_FILE_BYTES + 1))
+  await writeFile(join(skillRoot, 'skill-pkg', 'skills', 'demo-skill', 'references', 'bin.txt'), Buffer.from('abc\u0000def'))
+  await writeFile(join(skillRoot, 'skill-pkg', 'skills', 'demo-skill', 'references', 'empty.txt'), '')
+  const empty = await readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'references/empty.txt')
+  assert.equal(empty.content, '')
+  assert.equal(empty.size, 0)
+
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', '../alias-dir/SKILL.md'), 400, 'dot-dot path')
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'references/../../agents/main.md'), 400, 'nested dot-dot path')
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'references\\guide.md'), 400, 'backslash path')
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', '/etc/passwd'), 400, 'posix absolute path')
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'C:/Windows/win.ini'), 400, 'windows absolute path')
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'references/nope.md'), 404, 'missing file')
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'assets/pic.png'), 400, 'binary extension')
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'references/huge.txt'), 413, 'oversized file')
+  await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'references/bin.txt'), 400, 'binary content')
+  if (symlinkFlags.file) {
+    await expectMarketError(() => readMarketSkillFile(skillEntries, 'skill-pkg', 'demo-skill', 'references/leak.md'), 400, 'symlink file escape')
+  }
+})
+
+await check('market: readMarketMember reads team/expert personas and rejects unknown/traversal/oversized', async () => {
+  const worker = await readMarketMember(skillEntries, skillRoot, 'member-pkg', 'worker')
+  assert.equal(worker.id, 'worker')
+  assert.equal(worker.name, '成员甲')
+  assert.equal(worker.profession, '分析')
+  assert.equal(worker.role, 'member')
+  assert.ok(worker.content.includes('你是成员甲'))
+  assert.equal(worker.path, 'member-pkg/agents/worker.md')
+
+  const lead = await readMarketMember(skillEntries, skillRoot, 'member-pkg', 'lead')
+  assert.equal(lead.role, 'lead')
+  assert.equal(lead.name, '团长')
+  assert.ok(lead.content.includes('你是团长'))
+
+  const expert = await readMarketMember(skillEntries, skillRoot, 'skill-pkg')
+  assert.equal(expert.id, 'skill-pkg')
+  assert.equal(expert.name, '技能专家')
+  assert.equal(expert.profession, '测试职业')
+  assert.equal(expert.role, 'expert')
+  assert.ok(expert.content.includes('你是技能测试专家'))
+  assert.equal(expert.path, 'skill-pkg/agents/main.md')
+  assert.equal((await readMarketMember(skillEntries, skillRoot, 'skill-pkg', 'skill-pkg')).role, 'expert')
+
+  await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'no-such-plugin', 'worker'), 404, 'unknown plugin')
+  await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'member-pkg', 'nope'), 404, 'unknown member')
+  await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'member-pkg', '../worker'), 400, 'unsafe member id')
+  await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'member-pkg', 'ghost'), 404, 'member without persona')
+  await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'skill-pkg', 'ghost'), 404, 'unknown expert member')
+  await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'escape-pkg'), 400, 'persona path traversal outside root')
+  await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'big-pkg'), 413, 'oversized persona')
+  if (symlinkFlags.persona) {
+    await expectMarketError(() => readMarketMember(skillEntries, skillRoot, 'symlink-pkg'), 400, 'symlink persona escape')
+  }
 })
 
 // ── DSH home defaults & legacy migration ──────────────────────────────────

@@ -91,6 +91,36 @@ export interface MarketDetailResult {
   entry: MarketEntry
 }
 
+export interface MarketSkillFile {
+  path: string
+  size: number
+}
+
+export interface MarketSkillDetail {
+  plugin: string
+  id: string
+  name: string
+  description: string
+  content: string
+  attachments: MarketSkillFile[]
+  attachmentsTruncated: boolean
+}
+
+export interface MarketSkillFileContent {
+  path: string
+  content: string
+  size: number
+}
+
+export interface MarketMemberDetail {
+  id: string
+  name: string
+  profession: string
+  role: string
+  content: string
+  path: string
+}
+
 function postJson<T>(path: string, body: unknown): Promise<T> {
   return fetch(`${BASE}${path}`, {
     method: 'POST',
@@ -139,4 +169,22 @@ export function fetchMarketCatalog(): Promise<MarketCatalogResult> {
 /** Fetch one local entry's detail (metadata + team members + skills, no persona bodies). */
 export function fetchMarketDetail(id: string): Promise<MarketDetailResult> {
   return fetch(`${BASE}/market/detail?id=${encodeURIComponent(id)}`).then((r) => parse<MarketDetailResult>(r))
+}
+
+/** Fetch one local skill's SKILL.md content and attachment list for preview. */
+export function fetchMarketSkill(plugin: string, skill: string): Promise<MarketSkillDetail> {
+  const query = `plugin=${encodeURIComponent(plugin)}&skill=${encodeURIComponent(skill)}`
+  return fetch(`${BASE}/market/skill?${query}`).then((r) => parse<MarketSkillDetail>(r))
+}
+
+/** Fetch one text attachment inside a skill for preview. */
+export function fetchMarketSkillFile(plugin: string, skill: string, path: string): Promise<MarketSkillFileContent> {
+  const query = `plugin=${encodeURIComponent(plugin)}&skill=${encodeURIComponent(skill)}&path=${encodeURIComponent(path)}`
+  return fetch(`${BASE}/market/skill-file?${query}`).then((r) => parse<MarketSkillFileContent>(r))
+}
+
+/** Fetch one team member's persona markdown (omit member for a single expert's primary persona). */
+export function fetchMarketMember(plugin: string, member?: string | null): Promise<MarketMemberDetail> {
+  const query = `plugin=${encodeURIComponent(plugin)}${member ? `&member=${encodeURIComponent(member)}` : ''}`
+  return fetch(`${BASE}/market/member?${query}`).then((r) => parse<MarketMemberDetail>(r))
 }

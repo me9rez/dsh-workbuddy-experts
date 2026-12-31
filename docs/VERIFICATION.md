@@ -2,17 +2,32 @@
 
 按功能/版本整理的验证清单。实测均在隔离的临时 `DSH_HOME` 与临时端口上进行，测后清理，不触碰日常用户目录。
 
-## 自动化检查（当前 0.5.0）
+## 自动化检查（当前 0.5.1）
 
 - `pnpm typecheck`、`pnpm build`、`pnpm verify` 通过（tsc host + tsc client + tsdown client bundle）；`lib/client.js` 为 `window.__ModuleLoader__.load(...)` 形态，仅外部依赖 `react` / `react-dom` / `react/jsx-runtime`（由 0.4.1 的 `@deepseek-ai/dsh-client-ui-react` 模块表提供）。
-- `scripts/verify.mjs` 离线冒烟测试共 16 项（纯逻辑，无需 dsh 运行时、网络或构建）：
+- `scripts/verify.mjs` 离线冒烟测试共 19 项（纯逻辑，无需 dsh 运行时、网络或构建）：
   - **catalog**：`root` 下独立专家与团队包扫描（`teamInfo`/`members`/`agents`）、损坏包/空团队跳过、`root` 不存在或为空返回空 catalog、`agents/*.md` 人设读取、frontmatter 剥离、`${CODEBUDDY_PLUGIN_ROOT}` 展开与未知变量标记、`{{...}}` 中和。
   - **团队**：缺失主理人 md 的兜底文本与技能目录去重；桥接文本包含成员表与 `subagent`/`read`/`run_in_background: false`/`send_message` 规则；成员文本中和；`maxPersonaBytes` 仅截主理人。
   - **状态与路径**：选择跨实例持久化；`team:<id>` 编码与旧状态文件向后兼容；`DSH_HOME` 下的默认状态/日志路径及 `~/`、绝对路径覆盖；旧 `~/.dsh-workbuddy-experts.json` 一次性复制迁移（保留旧文件）。
   - **技能与子代理**：子代理 scope 经 `parentSession` 映射到直接父会话；团队技能并集去重。
   - **本地专家库（只读投影）**：本地 `root` 扫描结果投影为单专家/专家团元数据（标签、分类、成员数/主理人、技能数量与列表、成员头像 URL）；`toListItem` 省略详情字段；头像路径限制在 package root 内；按搜索词/类型/分类筛选；`listSkills` 支持直接技能目录、`skills/` 容器、缺失目录与按名称去重；模块无远程下载/安装/缓存导出。
+  - **技能预览（0.5.1）**：`readMarketSkill` 返回 SKILL.md 正文、技能 id/name/description/所属 plugin 与按路径排序的附件（排除 SKILL.md、隐藏文件与符号链接）；frontmatter `name` 别名可定位技能目录；团队技能可读；附件超过 100 个时截断并标记 `attachmentsTruncated`；未知专家/技能 404、`..`/绝对路径 400、符号链接技能目录逃逸 404。
+  - **技能文件预览（0.5.1）**：`readMarketSkillFile` 返回文本内容与大小，空文件正常；拒绝 `../`、嵌套穿越、反斜杠、POSIX/Windows 绝对路径、非白名单后缀、二进制内容（NUL）、超 256KB（413）与符号链接逃逸（400）；缺失文件 404。
+  - **成员人设预览（0.5.1）**：`readMarketMember` 读取团队主理人/成员与单专家主理人人设原文、角色与相对 `root` 的来源路径；未知专家/成员、无本地人设文件的成员 404；非法成员标识、`..` 越界人设路径（包外）与符号链接人设逃逸 400；超 512KB 人设 413。
 
 ## 功能验证记录
+
+### 0.5.1 — 技能预览与成员人设预览（dsh 0.4.1-alpha.1 web 实测）
+
+环境：临时 `DSH_HOME`、空闲端口 `49786`、默认本地 `root` 只读访问（不修改 `~/.workbuddy` 文件），不触碰 `C:\dsh\home` 与运行中的 dsh；测后已删除临时 `DSH_HOME`、cookie 与检查脚本。
+
+- `dsh plugin --profile web add <本地仓库>` 成功；`dsh web --no-open --port 49786 --host 127.0.0.1` 启动无报错，`<DSH_HOME>/workbuddy-experts/workbuddy-experts.log` 记录 `skills: scope-gated global provider registered`、`catalog: 1 expert(s), 2 team(s)`、`startup restore: 0 session(s) restored`，未创建市场缓存/安装目录，无错误日志。
+- 页面 boot：`__DSH_BOOT__` 含 `@me9rez/dsh-workbuddy-experts` 条目与 `plugins/??@me9rez/dsh-workbuddy-experts/client.js&rev=...`；取回 bundle 返回 200，含「本地专家」「技能预览」「人设预览」「加载人设内容」「点击成员可预览人设原文」与 `market/skill`、`market/skill-file`、`market/member`，不含 `market/install`、`market/uninstall`、`market/refresh`、`expert_center.json`、`myqcloud`、`modelscope`。
+- `GET /market/catalog` 返回 3 个本地条目（`chatlaw-team`、`talking-head-video`、`product-pm-expert`）；`GET /market/detail?id=talking-head-video` 返回 `oral-video-production` 技能与 5 名成员。
+- `GET /market/skill?plugin=product-pm-expert&skill=product-pm` 返回 200：`plugin=product-pm-expert`、`id=product-pm`、非空 `description`，`content` 与磁盘 `product-pm-expert/skills/product-pm/SKILL.md` 完全一致（17326 字符），`attachments=[]`。
+- `GET /market/skill?plugin=talking-head-video&skill=oral-video-production` 返回 200：`content` 与磁盘 `SKILL.md` 完全一致；`attachments` 共 6 项且按路径排序（`references/01–05*.md` 与 `scripts/validate_video.py`）；`GET /market/skill-file?...&path=scripts/validate_video.py` 返回 200，`content` 与磁盘文件一致（10756 字节）。
+- `GET /market/member?plugin=talking-head-video&member=video-topic-strategist` 返回 200：`id=video-topic-strategist`、`name=选题策划`、`role=member`、`path=talking-head-video/agents/video-topic-strategist.md`，`content` 与磁盘人设原文一致（2020 字符）；主理人 `talking-head-video-team-lead` 返回 `role=lead`；`GET /market/member?plugin=product-pm-expert` 返回单专家主理人人设 `role=expert`、`path=product-pm-expert/agents/product-pm-expert.md`（29959 字符）。
+- 错误用例 15 项全部符合预期：未知插件/技能/成员/文件 404；`plugin=../...`、`skill=../...`、`member=../...`、`path=../SKILL.md`、`path=..\..\SKILL.md`、`path=/etc/passwd` 均 400 且返回中文 `error`；已移除的 `/market/install`、`/market/uninstall`、`/market/refresh` 返回 404。
 
 ### 0.5.0 — 只读本地专家库（dsh 0.4.1-alpha.1 web 实测）
 
@@ -46,6 +61,6 @@
 
 ## 未覆盖项
 
-- 未在真实浏览器内点击验证下拉渲染/切换与本地专家页面的交互（仅验证 bundle 注入、页面源码与全部 HTTP 路由）。
+- 未在真实浏览器内点击验证下拉渲染/切换、本地专家页面及技能/成员预览弹窗的交互（仅验证 bundle 注入、页面源码与全部 HTTP 路由）。
 - 未跑真实模型调用验证主理人按桥接段调度 subagent 的行为。
 - 历史版本（< 0.5.0）的实测记录已随版本更迭归档，不再复测旧版本。

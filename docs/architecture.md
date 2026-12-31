@@ -15,7 +15,8 @@
 │   MarketPage   → main keyed 槽 workbuddy-expert-market    │
 │                  + sidebar.panellist「本地专家」入口        │
 │   数据通道: fetch /plugins/dsh-workbuddy-experts/{catalog, │
-│             current,select,market/catalog,detail,avatar}  │
+│             current,select,market/{catalog,detail,avatar,  │
+│             skill,skill-file,member}}                       │
 └──────────────┬──────────────────────────────────────────┘
                │ HTTP
 ┌─ 主机 ────────┼──────────────────────────────────────────┐
@@ -28,7 +29,7 @@
 │   ├─ 技能       全局 scope 门控 SkillProvider:
 │   │              list(options.scope)→sessionId→所选条目→其 skills
 │   ├─ 本地市场   本地 root 扫描结果 → 只读投影（元数据/成员/技能/头像）
-│   ├─ HTTP       catalog / current / select / market/{catalog,detail,avatar}
+│   ├─ HTTP       catalog / current / select / market/{catalog,detail,avatar,skill,skill-file,member}
 │   └─ 日志        <dshHome>/workbuddy-experts/workbuddy-experts.log
 └──────────────────────────────────────────────────────────┘
 ```
@@ -68,7 +69,7 @@
 客户端 slot 注入的 `sessionId`、`agent.id`、`agent.session.id`、`SelectionStore` 的键是同一个值，
 因此人设函数与技能门控都能精确落到对应会话。
 
-### 2.4 本地专家库（0.5.0）
+### 2.4 本地专家库与预览（0.5.0，预览 0.5.1）
 
 - 只扫描配置的本地 `root`（WorkBuddy 已下载并解压的专家/团队完整包），不加载市场安装目录，
   不联网、不下载、不缓存、不安装/卸载。
@@ -79,8 +80,21 @@
 - HTTP 路由只读：`GET /market/catalog`（支持 `q`/`kind`/`category` 过滤）、`GET /market/detail?id=`、
   `GET /market/avatar?id=&member=`（只读取扫描到的包内头像，路径限制在 package root 内）。不再提供
   `/market/install`、`/market/uninstall`、`/market/refresh`。
-- 客户端「本地专家」页面展示本地专家/专家团，支持搜索与类型（全部/专家/专家团）筛选，详情展示成员与技能列表；
-  不显示安装/卸载/刷新按钮，也不发远程请求。
+- 预览读取（0.5.1，纯逻辑 `readMarketSkill` / `readMarketSkillFile` / `readMarketMember`，可离线测试）：
+  - `GET /market/skill?plugin=&skill=`：按与 `listSkills` 一致的直接技能目录/容器子目录扫描定位技能（支持目录名或
+    frontmatter `name`），返回技能 `id`/`name`/`description`、所属 `plugin`、SKILL.md `content` 与附件列表
+    （相对路径、大小，按路径排序，最多 100 个，超出标记 `attachmentsTruncated`，跳过隐藏项与符号链接）。
+  - `GET /market/skill-file?plugin=&skill=&path=`：仅允许技能目录内相对路径与文本后缀白名单，上限 256KB，
+    拒绝 `..`、绝对路径、反斜杠、NUL 字节与二进制内容。
+  - `GET /market/member?plugin=&member=`：返回团队成员人设 Markdown 原文
+    `{ id, name, profession, role, content, path }`（`path` 相对本地 `root`）；单专家省略 `member` 返回主理人人设。
+    人设上限 512KB。
+  - 安全校验：插件/技能/成员标识只接受安全单段字符；候选目录、技能文件与人设文件都经 `realpath` 校验必须位于
+    技能容器/包目录/本地 `root` 内，拒绝 `..`、绝对路径与符号链接逃逸；错误映射为 400/404/413 并带中文错误信息。
+- 客户端「本地专家」页面展示本地专家/专家团，支持搜索与类型（全部/专家/专家团）筛选，详情展示团队成员、技能列表与
+  单专家人设入口；技能卡片/成员卡片可点击打开复用的 portal 弹窗（不透明表面、z-index 1300，高于页面浮层）：
+  轻量安全 Markdown 渲染、技能附件二级文件视图与返回、关闭按钮/遮罩/`Escape`、打开时锁定背景滚动、中文加载/失败/
+  空状态。不显示安装/卸载/刷新按钮，也不发远程请求。
 
 ---
 
@@ -90,11 +104,11 @@
 |---|---|
 | `src/index.ts` | 宿主入口：Config/apply；目录扫描、持久化、人设段、技能门控 provider、本地市场只读路由、HTTP、日志、启动恢复/卸载 |
 | `src/catalog.ts` | 纯逻辑：扫描 `root` 下的专家/团队包、解析 `plugin.json`（含标签/分类/成员头像）、归一化人设（frontmatter 剥离、`${CODEBUDDY_PLUGIN_ROOT}` 绝对化、`${VAR}` 标记、`{{...}}` 中和）、生成团队桥接段 |
-| `src/market.ts` | 纯逻辑：本地专家库只读投影（列表/详情/筛选/技能扫描/头像路径安全），无网络无缓存无安装 |
+| `src/market.ts` | 纯逻辑：本地专家库只读投影 + 预览读取（列表/详情/筛选/技能扫描/头像路径安全/技能正文与附件/技能文本文件/成员人设，含路径穿越与符号链接校验），无网络无缓存无安装 |
 | `src/persona.ts` | 人设段常量/登记助手（全局函数式段的 text 生成） |
 | `src/expert-provider.ts` | scope 门控技能 provider：`createExpertSkillProvider` + `sessionIdOf` + provider 字段改写 |
 | `src/state.ts` | 纯逻辑：SelectionStore（持久化）+ resolvePath + appendLogFile + `<dshHome>` 解析与旧状态迁移 |
-| `src/client/*` | ExpertSelect（portal 下拉）、MarketPage（本地专家只读页）、service（HTTP 客户端）、index.tsx（slot 注入与侧边栏入口） |
+| `src/client/*` | ExpertSelect（portal 下拉）、MarketPage（本地专家只读页 + 技能/成员预览弹窗）、service（HTTP 客户端）、index.tsx（slot 注入与侧边栏入口） |
 
 ---
 
