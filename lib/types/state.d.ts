@@ -4,8 +4,9 @@
  * Pure Node module (node:fs + node:os only) so the store can be exercised
  * offline. State is a flat JSON map `{ [sessionId]: expertId | ... }`, loaded
  * once at construction and rewritten on every change. The file lives outside
- * any one session (default `~/.dsh-workbuddy-experts.json`), so a selection
- * survives refresh and full dsh restarts as long as the session id is stable.
+ * any one session (default `<dshHome>/workbuddy-experts/state.json`), so a
+ * selection survives refresh and full dsh restarts as long as the session id
+ * is stable.
  */
 export type SelectionKind = 'expert' | 'team';
 /** A selected catalog entry: a single expert or a team. */
@@ -38,11 +39,34 @@ export declare class SelectionStore {
     /** All currently-persisted selections as `[sessionId, rawValue]` pairs. */
     entries(): Promise<Array<[string, string]>>;
 }
+/** Expand a leading `~` / `~/` / `~\` like DSH's `expandHomePath`. */
+export declare function expandHomePath(path: string): string;
+/**
+ * DSH home (`$DSH_HOME` when non-blank, else `~/.dsh`), mirroring DSH 0.4.1's
+ * `@deepseek-ai/dsh-home-paths` `resolveDshHome`; kept local so the plugin has
+ * no dependency on that private util package.
+ */
+export declare function resolveDshHome(env?: Record<string, string | undefined>): string;
+/** Default per-session state file: `<dshHome>/workbuddy-experts/state.json`. */
+export declare function defaultStateFile(env?: Record<string, string | undefined>): string;
+/** Default diagnostic log file: `<dshHome>/workbuddy-experts/workbuddy-experts.log`. */
+export declare function defaultLogFile(env?: Record<string, string | undefined>): string;
+/** Absolute pre-0.3.3 default state file in the user's home directory. */
+export declare const LEGACY_STATE_FILE: string;
 /** Resolve a configured path (expanding `~`) to an absolute path. */
 export declare function resolvePath(value: string | undefined, fallback: string): string;
+/** Best-effort create the parent directory of a state/log file at startup. */
+export declare function ensureParentDir(file: string): void;
+/**
+ * Copy the legacy home state file to the new default location once, only when
+ * the new file does not exist yet. The legacy file is kept untouched; returns
+ * whether a copy happened.
+ */
+export declare function migrateLegacyState(legacyFile: string, stateFile: string): boolean;
 /**
  * Best-effort append a timestamped line to a log file. Used by the host plugin
- * to keep a dedicated, easy-to-find trace (default `~/.dsh-workbuddy-experts.log`)
- * independent of the console/host logger.
+ * to keep a dedicated, easy-to-find trace (default
+ * `<dshHome>/workbuddy-experts/workbuddy-experts.log`) independent of the
+ * console/host logger.
  */
 export declare function appendLogFile(file: string, line: string): Promise<void>;

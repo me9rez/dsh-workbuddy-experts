@@ -20,13 +20,13 @@
 │ 宿主插件 dsh-workbuddy-experts (_h)                       │
 │   inject: ['agents','systemPrompt','skills']             │
 │   ├─ 目录扫描   loadCatalog(root) → ExpertEntry[]         │
-│   ├─ 持久化     SelectionStore(~/.dsh-workbuddy-experts.json)
+│   ├─ 持久化     SelectionStore(<dshHome>/workbuddy-experts/state.json)
 │   ├─ 人设      全局 systemPrompt.section('expert:persona',
 │   │              text 为函数: 每步按 context.agent.id 读内存表)
 │   ├─ 技能       全局 scope 门控 SkillProvider:
 │   │              list(options.scope)→sessionId→所选专家→其 skills
 │   ├─ HTTP        catalog / current / select 路由          │
-│   └─ 日志        ~/.dsh-workbuddy-experts.log             │
+│   └─ 日志        <dshHome>/workbuddy-experts/workbuddy-experts.log
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -81,8 +81,8 @@
 | key | 默认 | 说明 |
 |---|---|---|
 | `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | 专家市场目录 |
-| `stateFile` | `~/.dsh-workbuddy-experts.json` | 按会话选择持久化 |
-| `logFile` | `~/.dsh-workbuddy-experts.log` | 插件诊断日志 |
+| `stateFile` | `<dshHome>/workbuddy-experts/state.json` | 按会话选择持久化（`<dshHome>` = `$DSH_HOME`，否则 `~/.dsh`） |
+| `logFile` | `<dshHome>/workbuddy-experts/workbuddy-experts.log` | 插件诊断日志 |
 | `maxPersonaBytes` | `65536` | 人设超长截断 |
 | `personaOrder` | `0` | `expert:persona` 段 order |
 

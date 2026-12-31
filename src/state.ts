@@ -4,12 +4,14 @@
  * Pure Node module (node:fs + node:os only) so the store can be exercised
  * offline. State is a flat JSON map `{ [sessionId]: expertId | ... }`, loaded
  * once at construction and rewritten on every change. The file lives outside
- * any one session (default `~/.dsh-workbuddy-experts.json`), so a selection
- * survives refresh and full dsh restarts as long as the session id is stable.
+ * any one session (default `<dshHome>/workbuddy-experts/state.json`), so a
+ * selection survives refresh and full dsh restarts as long as the session id
+ * is stable.
  */
 
 import { readFile, writeFile, mkdir, appendFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { constants, copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 
@@ -100,19 +102,74 @@ export class SelectionStore {
   }
 }
 
+/** Expand a leading `~` / `~/` / `~\` like DSH's `expandHomePath`. */
+export function expandHomePath(path: string): string {
+  if (path === '~') return homedir()
+  if (path.startsWith('~/') || path.startsWith('~\\')) return join(homedir(), path.slice(2))
+  return path
+}
+
+/**
+ * DSH home (`$DSH_HOME` when non-blank, else `~/.dsh`), mirroring DSH 0.4.1's
+ * `@deepseek-ai/dsh-home-paths` `resolveDshHome`; kept local so the plugin has
+ * no dependency on that private util package.
+ */
+export function resolveDshHome(env: Record<string, string | undefined> = process.env): string {
+  const fromEnv = env.DSH_HOME
+  const raw = fromEnv !== undefined && fromEnv.trim().length > 0 ? fromEnv : join(homedir(), '.dsh')
+  return resolve(expandHomePath(raw))
+}
+
+/** Default per-session state file: `<dshHome>/workbuddy-experts/state.json`. */
+export function defaultStateFile(env: Record<string, string | undefined> = process.env): string {
+  return join(resolveDshHome(env), 'workbuddy-experts', 'state.json')
+}
+
+/** Default diagnostic log file: `<dshHome>/workbuddy-experts/workbuddy-experts.log`. */
+export function defaultLogFile(env: Record<string, string | undefined> = process.env): string {
+  return join(resolveDshHome(env), 'workbuddy-experts', 'workbuddy-experts.log')
+}
+
+/** Absolute pre-0.3.3 default state file in the user's home directory. */
+export const LEGACY_STATE_FILE = join(homedir(), '.dsh-workbuddy-experts.json')
+
 /** Resolve a configured path (expanding `~`) to an absolute path. */
 export function resolvePath(value: string | undefined, fallback: string): string {
-  const raw = value ?? fallback
-  const expanded = raw.startsWith('~/') || raw === '~'
-    ? join(homedir(), raw.slice(1))
-    : raw
+  const expanded = expandHomePath(value ?? fallback)
   return isAbsolute(expanded) ? expanded : join(process.cwd(), expanded)
+}
+
+/** Best-effort create the parent directory of a state/log file at startup. */
+export function ensureParentDir(file: string): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+  } catch {
+    // Best-effort; later writes report their own errors.
+  }
+}
+
+/**
+ * Copy the legacy home state file to the new default location once, only when
+ * the new file does not exist yet. The legacy file is kept untouched; returns
+ * whether a copy happened.
+ */
+export function migrateLegacyState(legacyFile: string, stateFile: string): boolean {
+  if (resolve(legacyFile) === resolve(stateFile)) return false
+  try {
+    if (existsSync(stateFile) || !existsSync(legacyFile)) return false
+    mkdirSync(dirname(stateFile), { recursive: true })
+    copyFileSync(legacyFile, stateFile, constants.COPYFILE_EXCL)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
  * Best-effort append a timestamped line to a log file. Used by the host plugin
- * to keep a dedicated, easy-to-find trace (default `~/.dsh-workbuddy-experts.log`)
- * independent of the console/host logger.
+ * to keep a dedicated, easy-to-find trace (default
+ * `<dshHome>/workbuddy-experts/workbuddy-experts.log`) independent of the
+ * console/host logger.
  */
 export async function appendLogFile(file: string, line: string): Promise<void> {
   try {

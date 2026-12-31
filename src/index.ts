@@ -20,7 +20,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-skill'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   loadCatalog, teamPersonaText,
   type ExpertEntry, type TeamEntry,
@@ -32,6 +32,7 @@ import {
 } from './market.ts'
 import {
   SelectionStore, resolvePath, appendLogFile, decodeSelection,
+  defaultStateFile, defaultLogFile, ensureParentDir, migrateLegacyState, LEGACY_STATE_FILE,
   type Selection,
 } from './state.ts'
 import type { PersonaDisposer } from './persona.ts'
@@ -45,9 +46,9 @@ export const inject = ['agents', 'systemPrompt', 'skills'] as const
 export interface Config {
   /** Where the WorkBuddy experts marketplace lives (single experts and team packages; default `~/.workbuddy/plugins/marketplaces/experts/plugins`). */
   root?: string
-  /** Absolute/`~` file for the per-session selection state. */
+  /** Absolute/`~` file for the per-session selection state (default `<dshHome>/workbuddy-experts/state.json`). */
   stateFile?: string
-  /** Absolute/`~` file for this plugin's own diagnostic log (default `~/.dsh-workbuddy-experts.log`). */
+  /** Absolute/`~` file for this plugin's own diagnostic log (default `<dshHome>/workbuddy-experts/workbuddy-experts.log`). */
   logFile?: string
   /** Reject a persona larger than this many characters (applies to the lead persona only for teams). */
   maxPersonaBytes?: number
@@ -61,8 +62,8 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   root: z.string().default('~/.workbuddy/plugins/marketplaces/experts/plugins'),
-  stateFile: z.string().default('~/.dsh-workbuddy-experts.json'),
-  logFile: z.string().default('~/.dsh-workbuddy-experts.log'),
+  stateFile: z.string().default(defaultStateFile()),
+  logFile: z.string().default(defaultLogFile()),
   maxPersonaBytes: z.natural().default(65536),
   personaOrder: z.natural().default(0),
   marketUrl: z.string().default(MARKET_CATALOG_URL),
@@ -160,8 +161,9 @@ function parseSelectBody(body: Record<string, unknown>): ParsedSelect {
 
 export function apply(ctx: Context, config: Config): void {
   const root = resolvePath(config.root, '~/.workbuddy/plugins/marketplaces/experts/plugins')
-  const stateFile = resolvePath(config.stateFile, '~/.dsh-workbuddy-experts.json')
-  const logFile = resolvePath(config.logFile, '~/.dsh-workbuddy-experts.log')
+  const defaultStatePath = defaultStateFile()
+  const stateFile = resolvePath(config.stateFile, defaultStatePath)
+  const logFile = resolvePath(config.logFile, defaultLogFile())
   const maxBytes = config.maxPersonaBytes ?? 65536
   const order = config.personaOrder ?? 0
   const marketUrl = typeof config.marketUrl === 'string' && config.marketUrl.trim().length > 0
@@ -174,10 +176,22 @@ export function apply(ctx: Context, config: Config): void {
   )
   const marketCacheDir = join(marketDir, 'cache')
 
+  // Default state/log live under the DSH home; make sure their folder exists
+  // on startup even before the first write.
+  ensureParentDir(stateFile)
+  ensureParentDir(logFile)
+
   /** Plugin diagnostic logger: writes to a dedicated file AND the host console. */
   const log = (line: string): void => {
     void appendLogFile(logFile, line)
     try { ctx.logger.info(`[workbuddy-experts] ${line}`) } catch { /* console best-effort */ }
+  }
+
+  // One-shot copy of the pre-0.3.3 home state file when the new default
+  // location is in use; the old file is kept and only the new location is
+  // read/written afterwards. Explicit custom stateFile paths are untouched.
+  if (resolve(stateFile) === resolve(defaultStatePath) && migrateLegacyState(LEGACY_STATE_FILE, stateFile)) {
+    log(`state: migrated legacy ${LEGACY_STATE_FILE} -> ${stateFile} (legacy file kept)`)
   }
 
   interface LoadedCatalog { experts: ExpertEntry[]; teams: TeamEntry[] }

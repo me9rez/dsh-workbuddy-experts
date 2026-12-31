@@ -7,7 +7,7 @@ Reuse the WorkBuddy experts marketplace beside the DeepSeek Harness (dsh) compos
 - **Single expert (`expertType: "agent"`)**: injects the `agents/*.md` persona into the session system prompt in merge mode (harness identity and all dsh tools stay intact); skills come from the manifest `skills` field.
 - **Team (`expertType: "team"`)**: injects the lead persona plus a team dispatch bridge. The bridge lists members (id, display name, duty, absolute persona file path) and rules: dispatch with `subagent`, `read` the member persona into the front of the prompt, use `run_in_background: false` for sequential SOP steps, follow up with `send_message`, and forward member output verbatim. Member personas stay out of the main context; `maxPersonaBytes` truncates only the lead persona.
 - **Per-session skills**: the skill provider exposes only the selected entry's skills; teams expose the deduplicated union of team, lead and member `skills/` dirs. Subagent scopes (`origin: subagent`) map to the direct parent session via `parentSession`.
-- **Persistence**: selections are stored per session id in `stateFile`, restored across refresh and restart; teams use `team:<id>`, single experts use a bare id (legacy state files remain compatible).
+- **Persistence**: selections are stored per session id in `stateFile` (default `<dshHome>/workbuddy-experts/state.json`), restored across refresh and restart; teams use `team:<id>`, single experts use a bare id (legacy state files remain compatible).
 - **Picker**: the composer-right dropdown groups teams (with a team badge) and single experts by profession, with "no expert", selected/hover states, outside-click close and `Escape` close.
 - **Expert market (0.4.0)**: a sidebar "专家市场" entry opens a Chinese market page (search + type/category filters, list, detail with team members, install/uninstall/refresh, loading/error/empty states). It reads the public WorkBuddy `expert_center.json` (ETag-cached, 16MB cap, cache fallback when offline), installs plugins/personas/fetchable `SKILL.md`s into `<dshHome>/workbuddy-experts/market/installed/`, and installed entries join `/catalog`, the composer picker, persona injection and per-session skill isolation. Shared uninstall removes the market package and record only.
 
@@ -30,8 +30,8 @@ Override row id `workbuddy-experts` in the profile `cordis.patch.yml` (or a `--p
 - id: workbuddy-experts
   config:
     root: 'C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins'
-    stateFile: 'C:/Users/<user>/.dsh-workbuddy-experts.json'
-    logFile: 'C:/Users/<user>/.dsh-workbuddy-experts.log'
+    stateFile: '<dshHome>/workbuddy-experts/state.json'
+    logFile: '<dshHome>/workbuddy-experts/workbuddy-experts.log'
     maxPersonaBytes: 65536
     personaOrder: 0
     marketUrl: 'https://acc-1258344699.cos.accelerate.myqcloud.com/workbuddy/expert-marketplace/expert_center.json'
@@ -41,12 +41,14 @@ Override row id `workbuddy-experts` in the profile `cordis.patch.yml` (or a `--p
 | Key | Default | Meaning |
 |---|---|---|
 | `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | Local catalog source: immediate subdirectories are expert/team packages (`.codebuddy-plugin/plugin.json`), split by `expertType`. Missing or empty root yields an empty catalog (market installs never write here) |
-| `stateFile` | `~/.dsh-workbuddy-experts.json` | Per-session selection persistence |
-| `logFile` | `~/.dsh-workbuddy-experts.log` | Plugin diagnostics (catalog count, persona staging, skill refresh, `agent/created` replay, market install/uninstall) |
+| `stateFile` | `<dshHome>/workbuddy-experts/state.json` | Per-session selection persistence (explicit absolute/`~` path overrides) |
+| `logFile` | `<dshHome>/workbuddy-experts/workbuddy-experts.log` | Plugin diagnostics (catalog count, persona staging, skill refresh, `agent/created` replay, market install/uninstall; explicit absolute/`~` path overrides) |
 | `maxPersonaBytes` | `65536` | Persona truncation limit (lead persona only for teams) |
 | `personaOrder` | `0` | Global `expert:persona` section order |
 | `marketUrl` | public `expert_center.json` | Expert market catalog URL (`plugins/...` and `avatars/...` resolve against the same base) |
 | `marketDir` | `<dshHome>/workbuddy-experts/market` (`$DSH_HOME`, else `~/.dsh`) | Market cache (`cache/catalog.json`, `cache/meta.json`) and installs (`installed/<plugin>/`, `installed.json`) |
+
+`<dshHome>` resolves like DSH 0.4.1's `dsh-home-paths`: `$DSH_HOME` when non-blank, otherwise `~/.dsh`; the `workbuddy-experts/` folder is created at startup. If the default location is used and the legacy `~/.dsh-workbuddy-experts.json` exists while the new state file is missing, startup copies it once to the new location (old file kept) and logs the migration.
 
 ## Usage
 
