@@ -9,6 +9,7 @@ Reuse the WorkBuddy experts marketplace beside the DeepSeek Harness (dsh) compos
 - **Per-session skills**: the skill provider exposes only the selected entry's skills; teams expose the deduplicated union of team, lead and member `skills/` dirs. Subagent scopes (`origin: subagent`) map to the direct parent session via `parentSession`.
 - **Persistence**: selections are stored per session id in `stateFile`, restored across refresh and restart; teams use `team:<id>`, single experts use a bare id (legacy state files remain compatible).
 - **Picker**: the composer-right dropdown groups teams (with a team badge) and single experts by profession, with "no expert", selected/hover states, outside-click close and `Escape` close.
+- **Expert market (0.4.0)**: a sidebar "专家市场" entry opens a Chinese market page (search + type/category filters, list, detail with team members, install/uninstall/refresh, loading/error/empty states). It reads the public WorkBuddy `expert_center.json` (ETag-cached, 16MB cap, cache fallback when offline), installs plugins/personas/fetchable `SKILL.md`s into `<dshHome>/workbuddy-experts/market/installed/`, and installed entries join `/catalog`, the composer picker, persona injection and per-session skill isolation. Shared uninstall removes the market package and record only.
 
 ## Install
 
@@ -33,19 +34,25 @@ Override row id `workbuddy-experts` in the profile `cordis.patch.yml` (or a `--p
     logFile: 'C:/Users/<user>/.dsh-workbuddy-experts.log'
     maxPersonaBytes: 65536
     personaOrder: 0
+    marketUrl: 'https://acc-1258344699.cos.accelerate.myqcloud.com/workbuddy/expert-marketplace/expert_center.json'
+    marketDir: 'C:/path/to/market'
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
-| `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | Sole catalog source: immediate subdirectories are expert/team packages (`.codebuddy-plugin/plugin.json`), split by `expertType`. Missing or empty root yields an empty catalog |
+| `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | Local catalog source: immediate subdirectories are expert/team packages (`.codebuddy-plugin/plugin.json`), split by `expertType`. Missing or empty root yields an empty catalog (market installs never write here) |
 | `stateFile` | `~/.dsh-workbuddy-experts.json` | Per-session selection persistence |
-| `logFile` | `~/.dsh-workbuddy-experts.log` | Plugin diagnostics (catalog count, persona staging, skill refresh, `agent/created` replay) |
+| `logFile` | `~/.dsh-workbuddy-experts.log` | Plugin diagnostics (catalog count, persona staging, skill refresh, `agent/created` replay, market install/uninstall) |
 | `maxPersonaBytes` | `65536` | Persona truncation limit (lead persona only for teams) |
 | `personaOrder` | `0` | Global `expert:persona` section order |
+| `marketUrl` | public `expert_center.json` | Expert market catalog URL (`plugins/...` and `avatars/...` resolve against the same base) |
+| `marketDir` | `<dshHome>/workbuddy-experts/market` (`$DSH_HOME`, else `~/.dsh`) | Market cache (`cache/catalog.json`, `cache/meta.json`) and installs (`installed/<plugin>/`, `installed.json`) |
 
 ## Usage
 
 Open the picker from the "专家" button on the right of the composer and choose a team or expert. The choice takes effect on the next model step without reopening the session; choose "无（不使用专家）" to clear it.
+
+Open "专家市场" in the sidebar to browse the public catalog, filter by search/type/category, view team members, and install or uninstall entries. Installed experts/teams appear in the composer picker immediately after installation. HTTP routes under `/plugins/dsh-workbuddy-experts`: `GET /market/catalog?q=&category=&kind=&installed=1`, `GET /market/detail?id=`, `POST /market/install {id}`, `POST /market/uninstall {id}`, `POST /market/refresh`.
 
 ## Known limitations
 
@@ -53,3 +60,5 @@ Open the picker from the "专家" button on the right of the composer and choose
 - A team package missing its lead persona markdown falls back to metadata-based lead text; member persona files are referenced by absolute path (not copied), so moving/removing the package breaks those paths.
 - Subagent mapping covers direct parent sessions only (`origin === 'subagent'`); deeper nesting and side/rewind sessions are not walked.
 - HTTP routes require the authenticated Web page cookie; anonymous access is not exposed.
+- Market installs fetch only the manifest's declared `SKILL.md` per skill dir (CDN has no directory listing, so extra skill files are skipped with warnings); a missing/404 required persona fails the install atomically with an explicit error; a missing plugin.json is synthesized from the center entry; avatars in the list/detail use CDN URLs and a local copy is stored when the manifest declares one.
+- `/market/catalog` and `/market/detail` read the on-disk cache first; use `/market/refresh` (or the page refresh button) to revalidate with ETag. Real-browser click-through of the sidebar entry/page was not automated in this environment (bundle injection and all HTTP routes were verified).

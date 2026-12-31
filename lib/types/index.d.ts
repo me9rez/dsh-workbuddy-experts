@@ -28,6 +28,10 @@ export interface Config {
     maxPersonaBytes?: number;
     /** Prompt-section order override (default 0, the persona slot). */
     personaOrder?: number;
+    /** WorkBuddy expert market catalog URL (default the public expert_center.json). */
+    marketUrl?: string;
+    /** Market cache + installed packages dir (default `<dshHome>/workbuddy-experts/market`). */
+    marketDir?: string;
 }
 export declare const Config: z<Config>;
 export declare function apply(ctx: Context, config: Config): void;

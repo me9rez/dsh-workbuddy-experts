@@ -2,6 +2,8 @@
 
 在 DeepSeek Harness（dsh）中复用 **WorkBuddy 专家市场**。每个会话在输入框旁边都会有一个 **专家 / 专家团** 选择器：选择一个 **独立专家** 时，该专家的「人设（persona）」会被注入到会话的系统提示中（**合并模式**——dsh 工具链保持不变）；选择一个 **专家团（team）** 时，主理人人设 + 成员表与 subagent 调度桥接段进入系统提示，成员人设文件只以绝对路径出现在桥接段里（不塞进主上下文，主理人按需 `read` 给子代理）。选择状态按会话持久化，刷新和完整重启后依然保留。
 
+0.4.0 起，dsh web 侧边栏新增 **「专家市场」** 页面：直接从 WorkBuddy 公开专家市场目录（`expert_center.json`）浏览、搜索、按分类/类型筛选专家与专家团，在线安装/卸载（人设、清单、可拉取技能落盘到 `<dshHome>/workbuddy-experts/market/`），安装后的专家与本地 `root` 扫描结果一起进入 `/catalog` 与输入框选择器。
+
 本项目改编自可用的
 [`dsh-agent-teams`](https://github.com/NanmiCoder/dsh-agent-teams) 插件结构
 （host + client 打包），并遵循 DeepSeek Harness 插件契约
@@ -11,6 +13,7 @@
 
 | 插件版本 | 适配的 dsh | 说明 |
 |---|---|---|
+| `0.4.0` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 新增「专家市场」：侧边栏入口 + 市场页面、`/market/*` HTTP 路由、公开目录 ETag 缓存、专家/专家团在线安装与卸载，安装内容落盘到 `<dshHome>/workbuddy-experts/market/` |
 | `0.3.2` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 增加 DSH 官方插件面板展示元数据：`locale/{zh,en}.json`（中文标题/简介/概述）、`icon.svg` 与 `docs/DETAIL*.md` |
 | `0.3.1` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 只从配置的 `root` 目录发现单专家与专家团（按 `expertType` 区分），彻底移除 `teamsRoot` 与 wb-market 缓存兜底 |
 | `0.3.0` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 支持独立专家 + **专家团（team）**：团队 catalog、主理人+桥接注入、团队技能并集、子代理 scope 映射、选择/持久化兼容 |
@@ -29,7 +32,10 @@
 | 按会话状态在重启后保留 | `SelectionStore` ↔ `~/.dsh-workbuddy-experts.json`，以会话 id 为键；独立专家存裸 id，团队存 `team:<id>`（旧的裸 id 状态文件按独立专家读取，无需迁移）；启动时预填人设表 + 刷技能目录；`agent/created`（0.4.1 为串行事件，负载为单个 `{ agent, source }` 参数）重放已持久化的选择 |
 | 技能（专家/团队的 `skills/`） | **全局 scope 门控 provider**：`list(options.scope)` → 会话 → 所选条目 → 只返回其技能（按会话隔离，见 `<available_skills>`）。独立专家=其 manifest `skills` 目录；专家团=主理人 + 成员 + 团队包 `skills` 目录的**并集去重**。子代理 scope（`origin: 'subagent'`）会通过 `session.header.parentSession` 映射到父会话的选择；返回的候选/定义 `provider` 改名为外层 `'experts'` 以通过 0.4.1 的 provider 名校验 |
 | Web GUI 开关 | `ExpertSelect` 注入 `conversation.input.right`（0.4.1 仍为 list/session 槽），通过 `/plugins/dsh-workbuddy-experts/*` 精确路由与 host 通信；下拉中「专家团」单独分组并带「团队」标记，选中团队后触发器显示团队名。路由使用 0.4.1 WebServer 的默认 `auth: 'required'`，浏览器登录页 Cookie 自动携带 |
-| HTTP 接口 | `GET /catalog` 返回 `{ experts: [...], teams: [...] }`（每项带 `kind`；团队含 `leadName`/`memberCount`）；`GET /current?id=<sessionId>` 返回 `{ sessionId, kind, expertId, teamId }`；`POST /select` 接受 `{ sessionId, kind: 'expert'|'team', id }`、`{ sessionId, expertId }`、`{ sessionId, teamId }`，字段为 `null` 清空 |
+| HTTP 接口 | `GET /catalog` 返回 `{ experts: [...], teams: [...] }`（每项带 `kind`；团队含 `leadName`/`memberCount`；包含已安装的市场专家）；`GET /current?id=<sessionId>` 返回 `{ sessionId, kind, expertId, teamId }`；`POST /select` 接受 `{ sessionId, kind: 'expert'|'team', id }`、`{ sessionId, expertId }`、`{ sessionId, teamId }`，字段为 `null` 清空 |
+| 专家市场（0.4.0） | 目录来自 `marketUrl`（默认 WorkBuddy 公开 `expert_center.json`，约 1.1MB / 429 条），带 ETag `meta.json` 缓存、16MB 上限、超时与 UA，网络失败回落磁盘缓存；`installExpert` 把 `plugin.json`（缺失时由目录条目合成）、主理人/成员人设 md、`plugin.json` 可声明的 `skills/<name>/SKILL.md` 与本地头像原子写入 `<marketDir>/installed/<plugin>/`，并记录到 `installed.json`；市场安装目录由 `loadInstalledCatalog` 交给同一个 catalog 扫描器，因而与本地 `root` 专家一起出现在 `/catalog`、选择器、人设注入与技能隔离中 |
+| 市场 HTTP 路由 | 前缀 `/plugins/dsh-workbuddy-experts`：`GET /market/catalog?q=&category=&kind=&installed=1`（优先读磁盘缓存，未缓存才联网）、`GET /market/detail?id=`（元数据 + 成员列表，不返回人设正文）、`POST /market/install {id}`、`POST /market/uninstall {id}`、`POST /market/refresh`（带 ETag 重新校验，304 时用缓存），安装/卸载后立即重载 catalog 并刷新技能目录 |
+| 侧边栏入口与页面（0.4.0） | 客户端在 `main` keyed 槽注册 `workbuddy-expert-market` 页面，并在 `sidebar.panellist` 注册「专家市场」图标行；页面为中文三栏布局（搜索 + 类型/分类筛选、专家/专家团列表、详情 + 团队成员 + 安装/卸载按钮），显示加载/错误/空状态与刷新按钮 |
 
 范围：支持独立专家与专家团；连接器（connectors）仍不处理。
 
@@ -44,15 +50,18 @@
 
 ```
 src/
-├── index.ts            host 入口：配置/注入/应用 + 接线（专家/团队统一选择与恢复）
+├── index.ts            host 入口：配置/注入/应用 + 接线（专家/团队统一选择与恢复、市场路由）
 ├── catalog.ts          纯逻辑：扫描 root 下的专家/团队包、规范化人设、生成团队桥接段
+├── market.ts           纯逻辑：专家市场目录下载/ETag 缓存、映射、安装/卸载、路径安全
 ├── persona.ts          按 agent 的 systemPrompt.section 注入
 ├── state.ts            纯逻辑：按会话的选择持久化（`team:<id>` 编码，兼容旧专家 id）
 └── client/
-    ├── index.tsx       client 入口：插槽注入
+    ├── index.tsx       client 入口：输入框选择器 + 侧边栏「专家市场」入口/页面插槽
     ├── ExpertSelect.tsx
     ├── ExpertSelect.module.css
-    └── service.ts      host HTTP 客户端
+    ├── MarketPage.tsx          专家市场页面（筛选/列表/详情/安装卸载）
+    ├── MarketPage.module.css
+    └── service.ts      host HTTP 客户端（含 /market/*）
 locale/{en,zh}.json     DSH 插件面板元数据（title/description/detail）
 icon.svg                插件面板图标（package.json icon）
 docs/DETAIL*.md         「概述」长文档（中/英）
@@ -114,15 +123,19 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
     root: 'C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins'
     stateFile: 'C:/path/to/state.json'
     logFile: 'C:/path/to/plugin.log'
+    marketUrl: 'https://acc-1258344699.cos.accelerate.myqcloud.com/workbuddy/expert-marketplace/expert_center.json'
+    marketDir: 'C:/path/to/market'
 ```
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
-| `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | **唯一**的目录来源：直接包含各专家/团队包目录（每个子目录带 `.codebuddy-plugin/plugin.json`）；不是市场父目录。按 `expertType` 区分：`agent` → 独立专家；`team` → 专家团。目录不存在或为空时 catalog 为空 |
+| `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | 本地专家/团队包目录：直接包含各包目录（每个子目录带 `.codebuddy-plugin/plugin.json`）；按 `expertType` 区分：`agent` → 独立专家；`team` → 专家团。目录不存在或为空时 catalog 仅含市场已安装项。市场下载/安装不会写入此目录 |
 | `stateFile` | `~/.dsh-workbuddy-experts.json` | 用于按会话保存选择状态的绝对/`~` 文件（跨重启持久化）；团队存为 `team:<id>`，独立专家存裸 id |
-| `logFile` | `~/.dsh-workbuddy-experts.log` | 插件自身诊断日志文件（追加写，含 catalog 数量、选择/人设 staging、技能挂载、`agent/created` 重放等 `[workbuddy-experts]` 记录） |
+| `logFile` | `~/.dsh-workbuddy-experts.log` | 插件自身诊断日志文件（追加写，含 catalog 数量、选择/人设 staging、技能挂载、`agent/created` 重放、市场安装/卸载等 `[workbuddy-experts]` 记录） |
 | `maxPersonaBytes` | `65536` | 人设超过该大小会被带标记地截断；**团队只截主理人人设**，桥接段始终完整追加 |
 | `personaOrder` | `0` | 全局 `expert:persona` 段的 order（同 order 时 `deployment:persona-prefix` 排在其前） |
+| `marketUrl` | 公开 `expert_center.json` 地址 | 专家市场目录 JSON 地址（也可指向自建镜像；`plugins/...`、`avatars/...` 按同前缀解析） |
+| `marketDir` | `<dshHome>/workbuddy-experts/market`（`$DSH_HOME` 优先，否则 `~/.dsh`） | 市场缓存与安装目录：`cache/catalog.json`、`cache/meta.json`（ETag）、`installed/<plugin>/`、`installed.json`。留空/省略即为默认，不在用户根目录散落文件 |
 
 ### 团队数据来源与路径说明
 
@@ -148,11 +161,15 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
   client bundle）；`lib/client.js` 为正确的 `window.__ModuleLoader__.load(...)` 形态，
   仅外部依赖 `react` / `react-dom` / `react/jsx-runtime`（由 0.4.1 的
   `@deepseek-ai/dsh-client-ui-react` 模块表行提供）。
-- ✅ 离线冒烟测试（`scripts/verify.mjs`，10 项）：`root` 下独立专家与团队包扫描
+- ✅ 离线冒烟测试（`scripts/verify.mjs`，14 项）：`root` 下独立专家与团队包扫描
   （`teamInfo`/`members`/`agents`）、团队包缺失主理人 md 的兜底文本与技能目录去重、
   `root` 不存在/为空返回空 catalog、损坏包跳过、桥接文本（成员表 + `subagent`/`read`/
   `run_in_background: false`/`send_message` + `{{ }}` 中和）、`maxPersonaBytes` 仅截主理人、
-  选择编码 `team:<id>` 与旧状态文件向后兼容、子代理 scope 经 `parentSession` 映射到父会话。
+  选择编码 `team:<id>` 与旧状态文件向后兼容、子代理 scope 经 `parentSession` 映射到父会话；
+  市场映射（字段/成员/头像 URL/分类/prompt 回退与筛选）、`defaultMarketDir`（`DSH_HOME` 优先）、
+  ETag 缓存（200→304→断网回落缓存、16MB 上限、无缓存 404/网络错误报错）、安装/卸载
+  （合成 plugin.json、团队技能 `SKILL.md` 与缺失告警、人设 404 原子失败、路径穿越/非法插件名拒绝、
+  团队与单专家重新被 `loadCatalog` 解析）。
 - ✅ 面向真实本机数据（只读）：`root` 扫描到 `product-pm-expert`（单专家）与
   `chatlaw-team`（团队，6 成员含主理人，人设路径真实存在，主理人人设 7.2KB，桥接段包含
   5 个成员绝对人设路径与调度规则）；不再包含 wb-market 缓存中的团队。
@@ -168,6 +185,21 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
 - ✅ 团队技能并集 + 子代理映射探针（fixture 团队包 + 构建产物 `lib/expert-provider.js`）：
   父会话看到主理人/成员/团队技能并集去重后的 `member-skill`/`root-skill`，子代理
   (`origin: subagent`) 通过 `parentSession` 得到同样技能，其他会话为空，`get` 可读取技能正文。
+- ✅ **专家市场已在 dsh 0.4.1-alpha.1 web 实跑验证**（0.4.0；独立 `DSH_HOME=C:/temp/dsh-wbe-market-001`、
+  临时端口 3185，测后清理，未触碰 `C:\dsh\home`）：
+  - 真实公开目录 `GET /market/catalog` 返回 429 条（376 专家 + 53 专家团）、15 个分类，`source=network`；
+    `q`/`category`/`kind` 过滤生效；`/market/detail?id=CloudOpsTeam` 返回 4 名成员且不含人设正文。
+  - `POST /market/install` 真实安装 `CloudOpsTeam`（4 份人设 + 3 个 `SKILL.md`）与 `ContentCreator`
+    （1 份人设 + 5 个 `SKILL.md` + 本地头像）到 `<DSH_HOME>/workbuddy-experts/market/installed/`；
+    安装后 `/catalog` 立即出现 `cloud-ops-team`（leadName=首席技术支持官，memberCount=3）与
+    `content-creator`；`/select` 选中 `cloud-ops-team` 成功；重启后 `/catalog` 仍含两者、
+    `startup restore: 1 session(s) restored`、`/current` 保持 `team:cloud-ops-team`。
+  - `POST /market/uninstall` 移除 `ContentCreator` 后 `/catalog` 立即只剩 `cloud-ops-team`；
+    未知 id 安装/卸载分别返回 404 + 清晰错误；`POST /market/refresh` ETag 命中返回
+    `source=not-modified`。
+  - 客户端 bundle 出现在 `__DSH_BOOT__`（inject 含 ui-sidebar / ui-layout），经
+    `/plugins/??@me9rez/dsh-workbuddy-experts/client.js` 200 返回，包含「专家市场」、
+    `sidebar.panellist`、`workbuddy-expert-market`、`conversation.input.right`。
 
 ## 已知边界（v1）
 
@@ -196,6 +228,13 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
   React 运行时。
 - **未在真实浏览器中点击下拉渲染/切换团队**（只验证了 bundle 注入与接口/编译），
   也未跑真实模型调用验证主理人按桥接段调度 subagent 的行为。
+- **专家市场（0.4.0）仍有限制**：
+  - 技能只下载 `plugin.json` 中 `skills` 声明的 `SKILL.md` 单文件（CDN 禁止目录枚举，无法列出技能附属脚本/资源）；缺失的 `SKILL.md` 会在安装结果 `warnings` 中标注并跳过，不失败。
+  - 人设文件按目录的 `promptFile` / 成员 `promptFile` 下载；任一必填人设 404/网络失败会使整个安装失败并返回明确错误（原子写入，不留半成品，也不生成假人设）。`plugin.json` 404 或无效时按目录条目合成最小清单并给出 warning。
+  - 列表/详情中的头像使用 CDN 绝对 URL；离线时图片可能无法加载（列表有首字兜底）。安装时若 `plugin.json` 声明的本地头像可下载则落到包内并写入 catalog。
+  - `/market/catalog` 与 `/market/detail` 优先读磁盘缓存（首次无缓存时才联网）；需要更新目录时调用 `POST /market/refresh`（或页面上的「刷新目录」），ETag 未变则 304 复用缓存，网络失败时带 warning 回落本地缓存。
+  - 已安装市场专家与本地 `root` 同 id 时本地包优先（按 `kind:id` 去重）；卸载只删除 `<marketDir>/installed/<plugin>/` 与 `installed.json` 记录，不触碰 `root`。
+  - 真实浏览器内点击侧栏入口/安装按钮的交互渲染未做自动化验证（仅验证了 bundle 注入、页面源码与全部 HTTP 路由）；未跑真实模型调用。
 
 > 完整设计见 [`docs/architecture.md`](docs/architecture.md)。
 > 人设/技能与 UI 的排障记录见 [`docs/debug-persona-skills.md`](docs/debug-persona-skills.md)、[`docs/layout-debug.md`](docs/layout-debug.md)。

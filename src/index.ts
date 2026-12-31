@@ -20,10 +20,16 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-skill'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { join } from 'node:path'
 import {
   loadCatalog, teamPersonaText,
   type ExpertEntry, type TeamEntry,
 } from './catalog.ts'
+import {
+  MARKET_CATALOG_URL, MarketError, defaultMarketDir, fetchExpertCatalog, readCachedCatalog,
+  filterMarketEntries, installExpert, uninstallExpert, readInstalledRecords, loadInstalledCatalog,
+  type MarketCatalog, type MarketEntry,
+} from './market.ts'
 import {
   SelectionStore, resolvePath, appendLogFile, decodeSelection,
   type Selection,
@@ -47,6 +53,10 @@ export interface Config {
   maxPersonaBytes?: number
   /** Prompt-section order override (default 0, the persona slot). */
   personaOrder?: number
+  /** WorkBuddy expert market catalog URL (default the public expert_center.json). */
+  marketUrl?: string
+  /** Market cache + installed packages dir (default `<dshHome>/workbuddy-experts/market`). */
+  marketDir?: string
 }
 
 export const Config: z<Config> = z.object({
@@ -55,6 +65,8 @@ export const Config: z<Config> = z.object({
   logFile: z.string().default('~/.dsh-workbuddy-experts.log'),
   maxPersonaBytes: z.natural().default(65536),
   personaOrder: z.natural().default(0),
+  marketUrl: z.string().default(MARKET_CATALOG_URL),
+  marketDir: z.string().default(''),
 })
 
 /** Structural slice of the web server service across the `httpServer`→`webServer` rename. */
@@ -152,6 +164,15 @@ export function apply(ctx: Context, config: Config): void {
   const logFile = resolvePath(config.logFile, '~/.dsh-workbuddy-experts.log')
   const maxBytes = config.maxPersonaBytes ?? 65536
   const order = config.personaOrder ?? 0
+  const marketUrl = typeof config.marketUrl === 'string' && config.marketUrl.trim().length > 0
+    ? config.marketUrl.trim()
+    : MARKET_CATALOG_URL
+  const fallbackMarketDir = defaultMarketDir()
+  const marketDir = resolvePath(
+    typeof config.marketDir === 'string' && config.marketDir.trim().length > 0 ? config.marketDir.trim() : fallbackMarketDir,
+    fallbackMarketDir,
+  )
+  const marketCacheDir = join(marketDir, 'cache')
 
   /** Plugin diagnostic logger: writes to a dedicated file AND the host console. */
   const log = (line: string): void => {
@@ -161,25 +182,55 @@ export function apply(ctx: Context, config: Config): void {
 
   interface LoadedCatalog { experts: ExpertEntry[]; teams: TeamEntry[] }
 
-  // Single experts and team packages both come from `root` only; a missing or
-  // empty root yields an empty catalog.
-  const catalogPromise: Promise<LoadedCatalog> = (async (): Promise<LoadedCatalog> => {
-    const entries = await loadCatalog(root)
+  // Local packages under `root` plus market-installed packages under
+  // `<marketDir>/installed`; duplicate ids prefer the local root package.
+  const loadAllCatalog = async (): Promise<LoadedCatalog> => {
+    const entries = [...await loadCatalog(root), ...await loadInstalledCatalog(marketDir)]
     const experts: ExpertEntry[] = []
     const teams: TeamEntry[] = []
-    const teamIds = new Set<string>()
+    const seen = new Set<string>()
     for (const entry of entries) {
-      if (entry.kind === 'team') {
-        if (teamIds.has(entry.id)) continue
-        teamIds.add(entry.id)
-        teams.push(entry)
-      } else {
-        experts.push(entry)
-      }
+      const key = `${entry.kind}:${entry.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      if (entry.kind === 'team') teams.push(entry)
+      else experts.push(entry)
     }
     return { experts, teams }
-  })()
+  }
+  let catalogPromise: Promise<LoadedCatalog> | null = null
+  const getCatalog = (): Promise<LoadedCatalog> => {
+    if (catalogPromise === null) catalogPromise = loadAllCatalog()
+    return catalogPromise
+  }
+  const reloadCatalog = (): Promise<LoadedCatalog> => {
+    catalogPromise = loadAllCatalog()
+    return catalogPromise
+  }
   const store = new SelectionStore(stateFile)
+
+  // ── Expert market helpers ────────────────────────────────────────────────
+  // `cache-first` serves the on-disk catalog without network; `refresh` always
+  // revalidates with the CDN (ETag 304 keeps the cached copy).
+  const loadMarketCatalog = async (mode: 'cache-first' | 'refresh'): Promise<MarketCatalog> => {
+    if (mode === 'cache-first') {
+      const cached = await readCachedCatalog(marketCacheDir, marketUrl)
+      if (cached !== null) return cached
+    }
+    return fetchExpertCatalog({ cacheDir: marketCacheDir, url: marketUrl })
+  }
+  const decorateInstalled = async (catalog: MarketCatalog): Promise<MarketEntry[]> => {
+    const records = await readInstalledRecords(marketDir)
+    return catalog.entries.map((entry) => ({ ...entry, installed: records[entry.id] !== undefined }))
+  }
+  const marketErrorStatus = (error: unknown): number => error instanceof MarketError ? error.status : 500
+  const marketErrorBody = (error: unknown): { error: string; code?: string } => ({
+    error: error instanceof Error ? error.message : String(error),
+    ...(error instanceof MarketError ? { code: error.code } : {}),
+  })
+  const parseMarketId = (body: Record<string, unknown>): string | null => {
+    return typeof body.id === 'string' && body.id.trim().length > 0 ? body.id.trim() : null
+  }
 
   // Per-session persona TEXT, kept in memory and read synchronously at prompt
   // assembly. dsh renders the system prompt once per model step and a section's
@@ -211,7 +262,7 @@ export function apply(ctx: Context, config: Config): void {
         if (sessionId === null) return null
         const selection = await store.getSelection(sessionId)
         if (selection === null) return null
-        const catalog = await catalogPromise
+        const catalog = await getCatalog()
         if (selection.kind === 'team') {
           return catalog.teams.find((team) => team.id === selection.id) ?? null
         }
@@ -244,7 +295,7 @@ export function apply(ctx: Context, config: Config): void {
 
   /** Resolve the injected persona text for a decoded selection. */
   async function resolvePersona(selection: Selection): Promise<PersonaResolution> {
-    const catalog = await catalogPromise
+    const catalog = await getCatalog()
     if (selection.kind === 'team') {
       const team = catalog.teams.find((candidate) => candidate.id === selection.id)
       if (team === undefined) return { ok: false, error: `unknown team "${selection.id}"` }
@@ -317,7 +368,7 @@ export function apply(ctx: Context, config: Config): void {
       kind: 'exact',
       path: `${PLUGIN_BASE}/catalog`,
       handler: async (_req, res) => {
-        const catalog = await catalogPromise
+        const catalog = await getCatalog()
         json(res, 200, {
           experts: catalog.experts.map((e) => ({
             kind: 'expert',
@@ -383,6 +434,143 @@ export function apply(ctx: Context, config: Config): void {
         json(res, result.ok ? 200 : 400, result)
       },
     }), 'workbuddy-experts: select route')
+
+    // Market catalog list (query: q, category, kind, installed=1).
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: `${PLUGIN_BASE}/market/catalog`,
+      handler: async (req, res) => {
+        if (req.method !== 'GET') return json(res, 405, { error: 'use GET' })
+        try {
+          const params = new URL(req.url ?? '/', 'http://x').searchParams
+          const catalog = await loadMarketCatalog('cache-first')
+          const installedFlag = params.get('installed')
+          let entries = await decorateInstalled(catalog)
+          entries = filterMarketEntries(entries, {
+            q: params.get('q') ?? undefined,
+            category: params.get('category') ?? undefined,
+            kind: params.get('kind') ?? undefined,
+            installed: installedFlag === '1' || installedFlag === 'true',
+          })
+          json(res, 200, {
+            entries: entries.map(({ members: _members, ...item }) => item),
+            categories: catalog.categories,
+            total: entries.length,
+            fetchedAt: catalog.fetchedAt,
+            source: catalog.source,
+            warning: catalog.warning ?? null,
+          })
+        } catch (error) {
+          log(`market catalog failed: ${String(error)}`)
+          json(res, marketErrorStatus(error), marketErrorBody(error))
+        }
+      },
+    }), 'workbuddy-experts: market catalog route')
+
+    // Market entry detail (metadata + members; never persona bodies).
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: `${PLUGIN_BASE}/market/detail`,
+      handler: async (req, res) => {
+        if (req.method !== 'GET') return json(res, 405, { error: 'use GET' })
+        const id = new URL(req.url ?? '/', 'http://x').searchParams.get('id')
+        if (id === null || id.trim().length === 0) return json(res, 400, { error: '缺少专家 id' })
+        try {
+          const catalog = await loadMarketCatalog('cache-first')
+          const entry = catalog.entries.find((candidate) => candidate.id === id)
+          if (entry === undefined) return json(res, 404, { error: `未找到专家 "${id}"` })
+          const records = await readInstalledRecords(marketDir)
+          const record = records[id] ?? null
+          json(res, 200, {
+            entry: { ...entry, installed: record !== null },
+            installRecord: record,
+          })
+        } catch (error) {
+          log(`market detail failed: ${String(error)}`)
+          json(res, marketErrorStatus(error), marketErrorBody(error))
+        }
+      },
+    }), 'workbuddy-experts: market detail route')
+
+    // Install one market entry (POST { id }), then refresh catalog + skills.
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: `${PLUGIN_BASE}/market/install`,
+      handler: async (req, res) => {
+        if (req.method !== 'POST') return json(res, 405, { error: 'use POST' })
+        let body: Record<string, unknown>
+        try {
+          const parsed = await readJsonBody(req)
+          body = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+        } catch {
+          return json(res, 400, { error: 'invalid JSON body' })
+        }
+        const id = parseMarketId(body)
+        if (id === null) return json(res, 400, { error: '缺少专家 id' })
+        try {
+          const catalog = await loadMarketCatalog('cache-first')
+          const result = await installExpert({ id, marketDir, catalogUrl: marketUrl, catalog })
+          await reloadCatalog()
+          await refreshExpertSkills()
+          log(`market install "${id}" -> plugin "${result.plugin}" (${result.personaFiles.length} persona(s), ${result.skills.length} skill(s), ${result.warnings.length} warning(s))`)
+          json(res, 200, result)
+        } catch (error) {
+          log(`market install "${id}" failed: ${String(error)}`)
+          json(res, marketErrorStatus(error), marketErrorBody(error))
+        }
+      },
+    }), 'workbuddy-experts: market install route')
+
+    // Uninstall one market entry (POST { id }), then refresh catalog + skills.
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: `${PLUGIN_BASE}/market/uninstall`,
+      handler: async (req, res) => {
+        if (req.method !== 'POST') return json(res, 405, { error: 'use POST' })
+        let body: Record<string, unknown>
+        try {
+          const parsed = await readJsonBody(req)
+          body = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+        } catch {
+          return json(res, 400, { error: 'invalid JSON body' })
+        }
+        const id = parseMarketId(body)
+        if (id === null) return json(res, 400, { error: '缺少专家 id' })
+        try {
+          const result = await uninstallExpert({ id, marketDir })
+          await reloadCatalog()
+          await refreshExpertSkills()
+          log(`market uninstall "${id}" (plugin "${result.plugin}")`)
+          json(res, 200, result)
+        } catch (error) {
+          log(`market uninstall "${id}" failed: ${String(error)}`)
+          json(res, marketErrorStatus(error), marketErrorBody(error))
+        }
+      },
+    }), 'workbuddy-experts: market uninstall route')
+
+    // Revalidate the catalog against the CDN (ETag-aware) and report counts.
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: `${PLUGIN_BASE}/market/refresh`,
+      handler: async (req, res) => {
+        if (req.method !== 'POST') return json(res, 405, { error: 'use POST' })
+        try {
+          const catalog = await loadMarketCatalog('refresh')
+          json(res, 200, {
+            ok: true,
+            total: catalog.entries.length,
+            categories: catalog.categories.length,
+            fetchedAt: catalog.fetchedAt,
+            source: catalog.source,
+            warning: catalog.warning ?? null,
+          })
+        } catch (error) {
+          log(`market refresh failed: ${String(error)}`)
+          json(res, marketErrorStatus(error), marketErrorBody(error))
+        }
+      },
+    }), 'workbuddy-experts: market refresh route')
   }
 
   registerWebSurface()
@@ -403,7 +591,7 @@ export function apply(ctx: Context, config: Config): void {
   // Restore persisted selections (persona table + skills) at startup.
   void (async () => {
     try {
-      const catalog = await catalogPromise
+      const catalog = await getCatalog()
       log(`catalog: ${catalog.experts.length} expert(s), ${catalog.teams.length} team(s)`)
       const entries = await store.entries()
       for (const [sessionId, raw] of entries) {

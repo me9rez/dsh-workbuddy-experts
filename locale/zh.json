@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "WorkBuddy 专家",
-    "description": "在输入框旁选择 WorkBuddy 单专家或专家团：单专家注入其独立人设，专家团注入主理人人设与 subagent 调度桥接；支持按会话隔离技能并跨重启持久化选择。",
+    "description": "在输入框旁选择 WorkBuddy 单专家或专家团，或从侧边栏「专家市场」在线浏览并安装公开市场专家：单专家注入其独立人设，专家团注入主理人人设与 subagent 调度桥接；支持按会话隔离技能并跨重启持久化选择。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

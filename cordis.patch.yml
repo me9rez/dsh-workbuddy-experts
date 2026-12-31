@@ -30,3 +30,8 @@
         # Reject a persona larger than this (characters) with a warning; for
         # teams this caps the lead persona only (the bridge is always full).
         maxPersonaBytes: 65536
+        # WorkBuddy public expert market catalog (expert_center.json).
+        marketUrl: 'https://acc-1258344699.cos.accelerate.myqcloud.com/workbuddy/expert-marketplace/expert_center.json'
+        # Market cache + installed packages dir. Empty/omitted = default
+        # `<dshHome>/workbuddy-experts/market` ($DSH_HOME, else ~/.dsh).
+        marketDir: ''
