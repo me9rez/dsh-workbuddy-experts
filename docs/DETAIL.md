@@ -14,10 +14,10 @@ Reuse the WorkBuddy experts marketplace beside the DeepSeek Harness (dsh) compos
 ## Install
 
 ```sh
-dsh plugin --profile web add github:me9rez/dsh-workbuddy-experts
+dsh plugin --profile <name> add github:me9rez/dsh-workbuddy-experts
 # or a local path:
-dsh plugin --profile web add /absolute/path/to/dsh-workbuddy-experts
-# restart dsh web
+dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
+# restart dsh (web or headless)
 ```
 
 Requires dsh `^0.4.1-alpha.1` and Node `^24.22.3 || >=26.13.1`.
@@ -29,13 +29,13 @@ Override row id `workbuddy-experts` in the profile `cordis.patch.yml` (or a `--p
 ```yaml
 - id: workbuddy-experts
   config:
-    root: 'C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins'
+    root: '~/.workbuddy/plugins/marketplaces/experts/plugins'
     stateFile: '<dshHome>/workbuddy-experts/state.json'
     logFile: '<dshHome>/workbuddy-experts/workbuddy-experts.log'
     maxPersonaBytes: 65536
     personaOrder: 0
     marketUrl: 'https://acc-1258344699.cos.accelerate.myqcloud.com/workbuddy/expert-marketplace/expert_center.json'
-    marketDir: 'C:/path/to/market'
+    marketDir: '<dshHome>/workbuddy-experts/market'
 ```
 
 | Key | Default | Meaning |

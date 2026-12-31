@@ -14,10 +14,10 @@
 ## 安装
 
 ```sh
-dsh plugin --profile web add github:me9rez/dsh-workbuddy-experts
+dsh plugin --profile <name> add github:me9rez/dsh-workbuddy-experts
 # 或本地路径：
-dsh plugin --profile web add /absolute/path/to/dsh-workbuddy-experts
-# 重启 dsh web 后生效
+dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
+# 重启 dsh（web 或 headless）后生效
 ```
 
 要求 dsh `^0.4.1-alpha.1`、Node `^24.22.3 || >=26.13.1`。
@@ -29,13 +29,13 @@ dsh plugin --profile web add /absolute/path/to/dsh-workbuddy-experts
 ```yaml
 - id: workbuddy-experts
   config:
-    root: 'C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins'
+    root: '~/.workbuddy/plugins/marketplaces/experts/plugins'
     stateFile: '<dshHome>/workbuddy-experts/state.json'
     logFile: '<dshHome>/workbuddy-experts/workbuddy-experts.log'
     maxPersonaBytes: 65536
     personaOrder: 0
     marketUrl: 'https://acc-1258344699.cos.accelerate.myqcloud.com/workbuddy/expert-marketplace/expert_center.json'
-    marketDir: 'C:/path/to/market'
+    marketDir: '<dshHome>/workbuddy-experts/market'
 ```
 
 | 键 | 默认值 | 说明 |
