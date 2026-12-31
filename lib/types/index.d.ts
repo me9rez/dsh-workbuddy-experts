@@ -20,9 +20,9 @@ export declare const inject: readonly ['agents', 'systemPrompt', 'skills'];
 export interface Config {
     /** Where the WorkBuddy experts marketplace lives (single experts and team packages; default `~/.workbuddy/plugins/marketplaces/experts/plugins`). */
     root?: string;
-    /** Absolute/`~` file for the per-session selection state. */
+    /** Absolute/`~` file for the per-session selection state (default `<dshHome>/workbuddy-experts/state.json`). */
     stateFile?: string;
-    /** Absolute/`~` file for this plugin's own diagnostic log (default `~/.dsh-workbuddy-experts.log`). */
+    /** Absolute/`~` file for this plugin's own diagnostic log (default `<dshHome>/workbuddy-experts/workbuddy-experts.log`). */
     logFile?: string;
     /** Reject a persona larger than this many characters (applies to the lead persona only for teams). */
     maxPersonaBytes?: number;

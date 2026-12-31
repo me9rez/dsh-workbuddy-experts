@@ -10,15 +10,19 @@
  */
 
 import { mkdtemp, writeFile, rm, readFile, mkdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 
 import {
   loadCatalog, buildTeamBridge, teamPersonaText,
   normalizePersona, stripFrontmatter, neutralizeTemplate, TEAM_BRIDGE_MARKER,
 } from '../src/catalog.ts'
-import { SelectionStore, encodeSelection, decodeSelection } from '../src/state.ts'
+import {
+  SelectionStore, encodeSelection, decodeSelection, resolvePath, resolveDshHome,
+  defaultStateFile, defaultLogFile, expandHomePath, ensureParentDir, migrateLegacyState,
+} from '../src/state.ts'
 import { sessionIdOf } from '../src/expert-provider.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'dsh-workbuddy-experts-'))
@@ -282,6 +286,41 @@ await check('catalog: neutralizes double-brace groups (strict interpolation safe
   assert.ok(out.includes('[literal:model]'))
   assert.ok(out.includes('[literal:a b]'))
   assert.ok(!out.includes('{{'))
+})
+
+// ── DSH home defaults & legacy migration ──────────────────────────────────
+await check('state: defaults live under DSH_HOME (or ~/.dsh) and explicit ~/abs paths still win', async () => {
+  const dshHome = join(root, 'dsh-home')
+  const env = { DSH_HOME: dshHome }
+  assert.equal(resolveDshHome(env), resolve(dshHome))
+  assert.equal(defaultStateFile(env), join(resolve(dshHome), 'workbuddy-experts', 'state.json'))
+  assert.equal(defaultLogFile(env), join(resolve(dshHome), 'workbuddy-experts', 'workbuddy-experts.log'))
+  // Blank DSH_HOME falls back to the DSH default home (~/.dsh).
+  assert.equal(resolveDshHome({ DSH_HOME: '  ' }), resolve(join(homedir(), '.dsh')))
+  assert.equal(resolveDshHome({}), resolve(join(homedir(), '.dsh')))
+  // Expanded `~` and absolute explicit overrides.
+  assert.equal(expandHomePath('~/x/y'), join(homedir(), 'x', 'y'))
+  assert.equal(resolvePath('~/custom/state.json', defaultStateFile(env)), join(homedir(), 'custom', 'state.json'))
+  assert.equal(resolvePath(join(root, 'abs', 'state.json'), defaultStateFile(env)), join(root, 'abs', 'state.json'))
+  ensureParentDir(defaultStateFile(env))
+  assert.ok(existsSync(join(dshHome, 'workbuddy-experts')))
+})
+
+await check('state: legacy home state migrates once to the new default without deleting the old file', async () => {
+  const legacy = join(root, 'legacy-home', '.dsh-workbuddy-experts.json')
+  const target = join(root, 'migrated-home', 'workbuddy-experts', 'state.json')
+  await mkdir(dirname(legacy), { recursive: true })
+  await writeFile(legacy, JSON.stringify({ 'old-session': 'team:chatlaw-team' }))
+  assert.equal(migrateLegacyState(legacy, target), true)
+  assert.equal(await readFile(target, 'utf8'), await readFile(legacy, 'utf8'))
+  assert.ok(existsSync(legacy), 'legacy file is kept')
+  const store = new SelectionStore(target)
+  assert.deepEqual(await store.getSelection('old-session'), { kind: 'team', id: 'chatlaw-team' })
+  // Existing new state is never overwritten by a second migration.
+  await store.setSelection('new-session', { kind: 'expert', id: 'product-pm-expert' })
+  assert.equal(migrateLegacyState(legacy, target), false)
+  assert.deepEqual(await new SelectionStore(target).getSelection('new-session'), { kind: 'expert', id: 'product-pm-expert' })
+  assert.deepEqual(await new SelectionStore(target).getSelection('old-session'), { kind: 'team', id: 'chatlaw-team' })
 })
 
 console.log(`\n${passed} checks passed.`)

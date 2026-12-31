@@ -11,6 +11,7 @@
 
 | 插件版本 | 适配的 dsh | 说明 |
 |---|---|---|
+| `0.3.3` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | `stateFile`/`logFile` 默认移到 DSH home 下的 `workbuddy-experts/` 目录（`<dshHome>/workbuddy-experts/state.json` 与 `workbuddy-experts.log`，`<dshHome>` 为 `$DSH_HOME`，否则 `~/.dsh`）；启动时创建目录，并把旧的 `~/.dsh-workbuddy-experts.json` 一次性复制迁移到新位置（保留旧文件） |
 | `0.3.2` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 增加 DSH 官方插件面板展示元数据：`locale/{zh,en}.json`（中文标题/简介/概述）、`icon.svg` 与 `docs/DETAIL*.md` |
 | `0.3.1` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 只从配置的 `root` 目录发现单专家与专家团（按 `expertType` 区分），彻底移除 `teamsRoot` 与 wb-market 缓存兜底 |
 | `0.3.0` | `0.4.1-alpha.1`（`^0.4.1-alpha.1`） | 支持独立专家 + **专家团（team）**：团队 catalog、主理人+桥接注入、团队技能并集、子代理 scope 映射、选择/持久化兼容 |
@@ -26,7 +27,7 @@
 | `plugin.json` 清单 + `agents/*.md` 人设 | 扫描进内存的统一目录：`ExpertEntry`（`expertType: "agent"`，`kind: 'expert'`）与 `TeamEntry`（`expertType: "team"`，`kind: 'team'`）。团队包按 `teamInfo`（`leadAgent`/`memberAgents`）、`members` 元数据与 `agents/<id>.md` 解析；找不到/读不了的包跳过，不影响独立专家 |
 | 在会话开始时注入人设 | **全局一段 `expert:persona`，`text` 为函数**：每步按 `assembleContext.agent.id` 读内存表返回该会话所选条目的人设（order 0，非 complete，保留 harness 身份 + 全部 dsh 工具）。独立专家=其 `agents/*.md` 人设；专家团=**主理人人设**（`maxPersonaBytes` 只截它；缺失时用基于团队元数据的兜底文本）+ **团队桥接段**（成员 ID/花名/职责/人设文件绝对路径表 + 调度规则：`subagent`、`read` 成员人设原文拼在 prompt 最前、顺序 SOP 用 `run_in_background: false`、追问用 `send_message`、成员产出原文转交）。两段都做 `{{...}}` 中和，避免严格插值报错 |
 | 「切换专家/专家团」 | 更新内存人设表 + 技能 provider `invalidate()` → **下一次模型调用步骤生效**（dsh 每个步骤都重新组装 system prompt） |
-| 按会话状态在重启后保留 | `SelectionStore` ↔ `~/.dsh-workbuddy-experts.json`，以会话 id 为键；独立专家存裸 id，团队存 `team:<id>`（旧的裸 id 状态文件按独立专家读取，无需迁移）；启动时预填人设表 + 刷技能目录；`agent/created`（0.4.1 为串行事件，负载为单个 `{ agent, source }` 参数）重放已持久化的选择 |
+| 按会话状态在重启后保留 | `SelectionStore` ↔ `<dshHome>/workbuddy-experts/state.json`，以会话 id 为键；独立专家存裸 id，团队存 `team:<id>`（旧的裸 id 状态文件按独立专家读取，无需迁移）；启动时预填人设表 + 刷技能目录；`agent/created`（0.4.1 为串行事件，负载为单个 `{ agent, source }` 参数）重放已持久化的选择 |
 | 技能（专家/团队的 `skills/`） | **全局 scope 门控 provider**：`list(options.scope)` → 会话 → 所选条目 → 只返回其技能（按会话隔离，见 `<available_skills>`）。独立专家=其 manifest `skills` 目录；专家团=主理人 + 成员 + 团队包 `skills` 目录的**并集去重**。子代理 scope（`origin: 'subagent'`）会通过 `session.header.parentSession` 映射到父会话的选择；返回的候选/定义 `provider` 改名为外层 `'experts'` 以通过 0.4.1 的 provider 名校验 |
 | Web GUI 开关 | `ExpertSelect` 注入 `conversation.input.right`（0.4.1 仍为 list/session 槽），通过 `/plugins/dsh-workbuddy-experts/*` 精确路由与 host 通信；下拉中「专家团」单独分组并带「团队」标记，选中团队后触发器显示团队名。路由使用 0.4.1 WebServer 的默认 `auth: 'required'`，浏览器登录页 Cookie 自动携带 |
 | HTTP 接口 | `GET /catalog` 返回 `{ experts: [...], teams: [...] }`（每项带 `kind`；团队含 `leadName`/`memberCount`）；`GET /current?id=<sessionId>` 返回 `{ sessionId, kind, expertId, teamId }`；`POST /select` 接受 `{ sessionId, kind: 'expert'|'team', id }`、`{ sessionId, expertId }`、`{ sessionId, teamId }`，字段为 `null` 清空 |
@@ -112,17 +113,21 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
 - id: workbuddy-experts
   config:
     root: 'C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins'
-    stateFile: 'C:/path/to/state.json'
-    logFile: 'C:/path/to/plugin.log'
+    stateFile: '<dshHome>/workbuddy-experts/state.json'
+    logFile: '<dshHome>/workbuddy-experts/workbuddy-experts.log'
 ```
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
 | `root` | `~/.workbuddy/plugins/marketplaces/experts/plugins` | **唯一**的目录来源：直接包含各专家/团队包目录（每个子目录带 `.codebuddy-plugin/plugin.json`）；不是市场父目录。按 `expertType` 区分：`agent` → 独立专家；`team` → 专家团。目录不存在或为空时 catalog 为空 |
-| `stateFile` | `~/.dsh-workbuddy-experts.json` | 用于按会话保存选择状态的绝对/`~` 文件（跨重启持久化）；团队存为 `team:<id>`，独立专家存裸 id |
-| `logFile` | `~/.dsh-workbuddy-experts.log` | 插件自身诊断日志文件（追加写，含 catalog 数量、选择/人设 staging、技能挂载、`agent/created` 重放等 `[workbuddy-experts]` 记录） |
+| `stateFile` | `<dshHome>/workbuddy-experts/state.json` | 用于按会话保存选择状态的绝对/`~` 文件（跨重启持久化）；团队存为 `team:<id>`，独立专家存裸 id。显式配置绝对路径或 `~/...` 会覆盖默认位置 |
+| `logFile` | `<dshHome>/workbuddy-experts/workbuddy-experts.log` | 插件自身诊断日志文件（追加写，含 catalog 数量、选择/人设 staging、技能挂载、`agent/created` 重放等 `[workbuddy-experts]` 记录）。显式配置绝对路径或 `~/...` 会覆盖默认位置 |
 | `maxPersonaBytes` | `65536` | 人设超过该大小会被带标记地截断；**团队只截主理人人设**，桥接段始终完整追加 |
 | `personaOrder` | `0` | 全局 `expert:persona` 段的 order（同 order 时 `deployment:persona-prefix` 排在其前） |
+
+`<dshHome>` 解析规则与 DSH 0.4.1 的 `@deepseek-ai/dsh-home-paths` 一致：`DSH_HOME` 环境变量非空时取它（支持 `~` 展开），否则回退到 `~/.dsh`；`cordis.patch.yml` 中通过 `dshHomePath` 表达式引用同一规则，插件实现也保持同样逻辑（不依赖该内部包）。启动时会确保 `<dshHome>/workbuddy-experts/` 目录存在。
+
+**旧版本迁移**：若使用默认位置且旧的 `~/.dsh-workbuddy-experts.json` 存在、而新默认文件不存在，启动时会把旧状态文件复制到 `<dshHome>/workbuddy-experts/state.json` 并在日志中记录一条 `state: migrated legacy ...`；旧文件保留不删除，之后只读写新位置。若新文件已存在或显式配置了 `stateFile`，则不迁移。
 
 ### 团队数据来源与路径说明
 
@@ -135,7 +140,8 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
    因此本机默认 `root` 下只会出现 `product-pm-expert`（单专家）与 `chatlaw-team`（团队）。
 2. 若团队包的成员人设文件缺失（例如 `agents/` 中缺少主理人或某成员 md），主理人使用
    基于团队名/职责/描述的兜底文本，桥接段中对缺失成员标注「人设文件缺失，按职责执行」。
-3. 本机验证时无需修改用户目录：把 `stateFile`/`logFile` 指到临时目录、`root` 指到
+3. 本机验证时无需修改用户目录：设置独立的 `DSH_HOME`（状态/日志自动落在
+   `<dshHome>/workbuddy-experts/`）或显式覆盖 `stateFile`/`logFile`，并把 `root` 指到
    `C:/Users/<user>/.workbuddy/plugins/marketplaces/experts/plugins` 即可（只读）。
 4. `root` 只扫描**下一层子目录**，不会递归找 `plugins/`。如果指向了市场父目录
    （其子目录是 `plugins/`、`teams/` 等容器），将找不到任何专家/团队。
@@ -148,11 +154,12 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
   client bundle）；`lib/client.js` 为正确的 `window.__ModuleLoader__.load(...)` 形态，
   仅外部依赖 `react` / `react-dom` / `react/jsx-runtime`（由 0.4.1 的
   `@deepseek-ai/dsh-client-ui-react` 模块表行提供）。
-- ✅ 离线冒烟测试（`scripts/verify.mjs`，10 项）：`root` 下独立专家与团队包扫描
+- ✅ 离线冒烟测试（`scripts/verify.mjs`，12 项）：`root` 下独立专家与团队包扫描
   （`teamInfo`/`members`/`agents`）、团队包缺失主理人 md 的兜底文本与技能目录去重、
   `root` 不存在/为空返回空 catalog、损坏包跳过、桥接文本（成员表 + `subagent`/`read`/
   `run_in_background: false`/`send_message` + `{{ }}` 中和）、`maxPersonaBytes` 仅截主理人、
-  选择编码 `team:<id>` 与旧状态文件向后兼容、子代理 scope 经 `parentSession` 映射到父会话。
+  选择编码 `team:<id>` 与旧状态文件向后兼容、子代理 scope 经 `parentSession` 映射到父会话、
+  `DSH_HOME` 下的默认状态/日志路径与 `~/`/绝对路径覆盖、旧 home 状态文件一次性复制迁移。
 - ✅ 面向真实本机数据（只读）：`root` 扫描到 `product-pm-expert`（单专家）与
   `chatlaw-team`（团队，6 成员含主理人，人设路径真实存在，主理人人设 7.2KB，桥接段包含
   5 个成员绝对人设路径与调度规则）；不再包含 wb-market 缓存中的团队。
@@ -165,6 +172,11 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
   `startup restore: 2 session(s) restored`；`{expertId: null}` 清空生效；未知团队返回
   `unknown team` 错误；客户端 bundle 在 `__DSH_BOOT__` 中且经 `/plugins/??.../client.js`
   200 返回（含「专家团」/`conversation.input.right`/`kindTag`）。
+- ✅ **0.3.3 路径迁移实跑验证**（隔离 `DSH_HOME` 与 `USERPROFILE` 临时目录、空闲端口，测后清理）：
+  启动时自动创建 `<DSH_HOME>/workbuddy-experts/`，默认 `state.json`/`workbuddy-experts.log`
+  写入该目录；旧 `~/.dsh-workbuddy-experts.json` 一次性复制迁移并保留旧文件，日志记录
+  `state: migrated legacy ...`；`/select` 写入后重启（`startup restore: 2 session(s) restored`）
+  选择仍可读取且不重复迁移；显式配置绝对 `stateFile` 与 `~/...` `logFile` 生效，默认状态文件不变。
 - ✅ 团队技能并集 + 子代理映射探针（fixture 团队包 + 构建产物 `lib/expert-provider.js`）：
   父会话看到主理人/成员/团队技能并集去重后的 `member-skill`/`root-skill`，子代理
   (`origin: subagent`) 通过 `parentSession` 得到同样技能，其他会话为空，`get` 可读取技能正文。
@@ -187,8 +199,8 @@ dsh plugin --profile <name> add /absolute/path/to/dsh-workbuddy-experts
 - **技能按会话隔离**：全局 scope 门控 provider，`list(options.scope)` → 会话 → 所选专家/团队
   → 只返回其技能；`providerControl.invalidate()` 刷缓存。选中条目的技能进入该会话
   `<available_skills>`，其它会话不可见。
-- **会话 id 作为持久化键**：`~/.dsh-workbuddy-experts.json`，重启间会话 id 稳定；团队值带
-  `team:` 前缀，旧版裸 expert id 直接兼容。
+- **会话 id 作为持久化键**：`<dshHome>/workbuddy-experts/state.json`，重启间会话 id 稳定；团队值带
+  `team:` 前缀，旧版裸 expert id 直接兼容；旧默认 `~/.dsh-workbuddy-experts.json` 会在首次启动时复制迁移（保留原文件）。
 - **输入框插槽** `conversation.input.right`（`EXPERT_SLOT` 常量，0.4.1 仍为
   list/session 槽，输入卡内侧右侧、紧挨模型座）；不同 profile 暴露的输入座位需自行调整。
 - **插件 HTTP 路由**默认要求已登录的 Web 页面 Cookie（`auth: 'required'`）；不暴露

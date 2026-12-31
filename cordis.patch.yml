@@ -25,8 +25,13 @@
         # Default: ~/.workbuddy/plugins/marketplaces/experts/plugins
         # A missing or empty directory yields an empty catalog.
         root: '~/.workbuddy/plugins/marketplaces/experts/plugins'
-        # Absolute file for the per-session selection state (persists).
-        stateFile: '~/.dsh-workbuddy-experts.json'
+        # Per-session selection state and plugin diagnostic log. Defaults live
+        # under the DSH home (`$DSH_HOME`, else `~/.dsh`):
+        # <dshHome>/workbuddy-experts/state.json and
+        # <dshHome>/workbuddy-experts/workbuddy-experts.log.
+        # Override with an absolute path or `~/...`.
+        stateFile: !!js "dshHomePath('workbuddy-experts', 'state.json')"
+        logFile: !!js "dshHomePath('workbuddy-experts', 'workbuddy-experts.log')"
         # Reject a persona larger than this (characters) with a warning; for
         # teams this caps the lead persona only (the bridge is always full).
         maxPersonaBytes: 65536
